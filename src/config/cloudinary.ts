@@ -27,17 +27,50 @@ function randomId(): string {
   return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
 }
 
-async function upload(file: unknown): Promise<CloudinaryImage> {
-  const form = new FormData();
-  form.append('file', file as never);
-  form.append('upload_preset', CLOUDINARY.uploadPreset);
-  form.append('public_id', randomId());
+/** Corta una espera que no termina, con un mensaje claro. */
+export function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error(message)), ms);
+    promise.then(
+      (v) => {
+        clearTimeout(t);
+        resolve(v);
+      },
+      (e) => {
+        clearTimeout(t);
+        reject(e);
+      },
+    );
+  });
+}
 
-  // Sin Content-Type: React Native genera el boundary del multipart
-  const res = await fetch(`${base()}/image/upload`, { method: 'POST', body: form });
+/**
+ * Sube una imagen dada como data URI. Se manda como JSON (no multipart con
+ * archivo), que es lo más fiable en Android, y con tiempo límite.
+ */
+export async function uploadImageFromDataUri(dataUri: string, timeoutMs = 45_000): Promise<CloudinaryImage> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let res: Response;
+  try {
+    res = await fetch(`${base()}/image/upload`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ file: dataUri, upload_preset: CLOUDINARY.uploadPreset, public_id: randomId() }),
+      signal: controller.signal,
+    });
+  } catch (e) {
+    throw new Error(
+      controller.signal.aborted
+        ? 'La subida tardó demasiado. Revisa tu conexión.'
+        : `No hay conexión con el servidor de fotos (${(e as Error).message}).`,
+    );
+  } finally {
+    clearTimeout(timer);
+  }
   const json = (await res.json().catch(() => null)) as Record<string, any> | null;
   if (!res.ok || !json?.secure_url) {
-    throw new Error(json?.error?.message ?? 'No se pudo subir la foto. Revisa tu conexión.');
+    throw new Error(json?.error?.message ?? `El servidor de fotos respondió ${res.status}.`);
   }
   return {
     url: json.secure_url,
@@ -46,16 +79,6 @@ async function upload(file: unknown): Promise<CloudinaryImage> {
     width: json.width,
     height: json.height,
   };
-}
-
-/** Sube un archivo local (uri de Expo). */
-export function uploadImage(localUri: string): Promise<CloudinaryImage> {
-  return upload({ uri: localUri, name: 'foto.jpg', type: 'image/jpeg' });
-}
-
-/** Sube una foto vieja guardada como data URI (para migrarla). */
-export function uploadImageFromDataUri(dataUri: string): Promise<CloudinaryImage> {
-  return upload(dataUri);
 }
 
 /** Borra usando el token que devuelve el preset (vale ~10 minutos tras subirla). */

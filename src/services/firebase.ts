@@ -32,7 +32,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
-import { cloudinaryEnabled, deleteImage, uploadImage, uploadImageFromDataUri } from '../config/cloudinary';
+import { cloudinaryEnabled, deleteImage, uploadImageFromDataUri, withTimeout } from '../config/cloudinary';
 import { firebaseConfig } from '../config/firebaseConfig';
 import { getMood } from '../constants/moods';
 import { ARRIVED_MESSAGE } from '../constants/pokes';
@@ -393,33 +393,44 @@ export async function uploadInstantPhoto(params: {
   const { coupleId, sender, partner, localUri } = params;
   const caption = params.caption.trim().slice(0, 120);
 
-  let fields: Record<string, unknown>;
+  let fields: Record<string, unknown> | null = null;
   if (cloudinaryEnabled()) {
-    // 1600 px y calidad 0.8: ~250-450 KB, de sobra para un teléfono
-    const prepared = await manipulateAsync(localUri, [{ resize: { width: 1600 } }], {
-      compress: 0.8,
-      format: SaveFormat.JPEG,
-    });
-    const image = await uploadImage(prepared.uri);
-    fields = {
-      imageUrl: image.url,
-      imageWidth: image.width,
-      imageHeight: image.height,
-      publicId: image.publicId,
-      deleteToken: image.deleteToken,
-    };
-  } else {
-    fields = { imageUrl: await compressToDataUri(localUri) };
+    try {
+      // 1600 px y calidad 0.8: ~250-450 KB, de sobra para un teléfono
+      const prepared = await manipulateAsync(localUri, [{ resize: { width: 1600 } }], {
+        compress: 0.8,
+        format: SaveFormat.JPEG,
+        base64: true,
+      });
+      if (!prepared.base64) throw new Error('No se pudo preparar la foto.');
+      const image = await uploadImageFromDataUri(`data:image/jpeg;base64,${prepared.base64}`);
+      fields = {
+        imageUrl: image.url,
+        imageWidth: image.width,
+        imageHeight: image.height,
+        publicId: image.publicId,
+        deleteToken: image.deleteToken,
+      };
+    } catch (e) {
+      // Si la nube falla, la foto igual se manda (comprimida dentro de Firestore)
+      console.warn('[Nosotros] Cloudinary falló, uso el plan B:', (e as Error).message);
+    }
   }
+  if (!fields) fields = { imageUrl: await compressToDataUri(localUri) };
 
-  await addDoc(subCol(coupleId, 'instant_photos'), {
-    senderId: sender.uid,
-    ...fields,
-    caption,
-    createdAt: serverTimestamp(),
-  });
+  await withTimeout(
+    addDoc(subCol(coupleId, 'instant_photos'), {
+      senderId: sender.uid,
+      ...fields,
+      caption,
+      createdAt: serverTimestamp(),
+    }),
+    30_000,
+    'No se pudo guardar la foto: la conexión está muy lenta. Inténtalo de nuevo.',
+  );
 
-  await sendPushNotification(partner?.pushToken, {
+  // El aviso a la pareja no debe dejar la pantalla esperando
+  void sendPushNotification(partner?.pushToken, {
     title: `📸 ${firstName(sender.displayName)} te mandó una foto`,
     body: caption ? `“${caption}”` : 'Toca para verla',
     data: { kind: 'photo' },
