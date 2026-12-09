@@ -305,7 +305,7 @@ export function CoupleProvider({ children }: { children: React.ReactNode }) {
     (what: 'pokes' | 'photos') => {
       if (!uid) return;
       const now = Date.now();
-      if (now - (lastMark.current[what] ?? 0) < 2000) return; // como mucho una escritura cada 2 s
+      if (now - (lastMark.current[what] ?? 0) < 10_000) return; // como mucho una escritura cada 10 s
       lastMark.current[what] = now;
       markSeen(uid, what).catch(() => undefined);
     },

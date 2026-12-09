@@ -4,7 +4,6 @@ import {
   isSuccessResponse,
   statusCodes,
 } from '@react-native-google-signin/google-signin';
-import * as Notifications from 'expo-notifications';
 import {
   GoogleAuthProvider,
   type User,
@@ -87,18 +86,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       unsubAuth();
       unsubDoc?.();
     };
-  }, []);
-
-  // Si el sistema cambia el token de push, se vuelve a guardar
-  useEffect(() => {
-    const sub = Notifications.addPushTokenListener(() => {
-      const uid = auth.currentUser?.uid;
-      if (!uid) return;
-      registerIfAlreadyAllowed()
-        .then((token) => (token ? savePushToken(uid, token) : undefined))
-        .catch(() => undefined);
-    });
-    return () => sub.remove();
   }, []);
 
   const signInWithGoogle = useCallback(async () => {

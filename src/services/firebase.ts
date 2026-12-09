@@ -118,8 +118,13 @@ export function subscribeUser(
   );
 }
 
-export function savePushToken(uid: string, token: string): Promise<void> {
-  return updateDoc(userRef(uid), { pushToken: token });
+const savedTokens = new Map<string, string>();
+
+/** Guarda el token de push solo si cambió (evita escrituras repetidas). */
+export async function savePushToken(uid: string, token: string): Promise<void> {
+  if (savedTokens.get(uid) === token) return;
+  await updateDoc(userRef(uid), { pushToken: token });
+  savedTokens.set(uid, token);
 }
 
 /** Marca como vistos los toques o las fotos (para quitar el punto de no leído). */
