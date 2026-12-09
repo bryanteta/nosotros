@@ -469,20 +469,24 @@ export async function deleteInstantPhoto(coupleId: string, photo: InstantPhoto):
 /** Pasa a Cloudinary las fotos viejas guardadas en base64. Devuelve cuántas migró. */
 export async function migrateBase64Photos(coupleId: string): Promise<number> {
   if (!cloudinaryEnabled()) throw new Error('Primero configura Cloudinary.');
-  const snap = await getDocs(subCol(coupleId, 'instant_photos'));
   let migrated = 0;
-  for (const d of snap.docs) {
-    const data = d.data();
-    if (typeof data.imageUrl !== 'string' || !data.imageUrl.startsWith('data:')) continue;
-    const image = await uploadImageFromDataUri(data.imageUrl);
-    await updateDoc(d.ref, {
-      imageUrl: image.url,
-      imageWidth: image.width,
-      imageHeight: image.height,
-      publicId: image.publicId,
-      deleteToken: image.deleteToken,
-    });
-    migrated += 1;
+  // De 2 en 2: cada foto vieja pesa ~1 MB y bajarlas todas juntas traba la app
+  for (let round = 0; round < 200; round += 1) {
+    const snap = await getDocs(
+      query(subCol(coupleId, 'instant_photos'), where('imageUrl', '>=', 'data:'), where('imageUrl', '<', 'data;'), limit(2)),
+    );
+    if (snap.empty) break;
+    for (const d of snap.docs) {
+      const image = await uploadImageFromDataUri(d.data().imageUrl as string);
+      await updateDoc(d.ref, {
+        imageUrl: image.url,
+        imageWidth: image.width,
+        imageHeight: image.height,
+        publicId: image.publicId,
+        deleteToken: image.deleteToken,
+      });
+      migrated += 1;
+    }
   }
   return migrated;
 }
@@ -496,6 +500,25 @@ export function subscribePhotos(
   max = PHOTOS_PAGE,
 ): Unsubscribe {
   const q = query(subCol(coupleId, 'instant_photos'), orderBy('createdAt', 'desc'), limit(max));
+  return onSnapshot(q, (snap) => onData(snap.docs.map((d) => mapDoc<InstantPhoto>(d))), onError);
+}
+
+/**
+ * Fotos llegadas después de `sinceMs` (para el contador de no leídas). Solo
+ * baja las nuevas, nunca la galería entera.
+ */
+export function subscribePhotosSince(
+  coupleId: string,
+  sinceMs: number,
+  onData: (photos: InstantPhoto[]) => void,
+  onError: ErrorHandler = logError('fotos nuevas'),
+): Unsubscribe {
+  const q = query(
+    subCol(coupleId, 'instant_photos'),
+    where('createdAt', '>', Timestamp.fromMillis(sinceMs)),
+    orderBy('createdAt', 'desc'),
+    limit(10),
+  );
   return onSnapshot(q, (snap) => onData(snap.docs.map((d) => mapDoc<InstantPhoto>(d))), onError);
 }
 
@@ -619,19 +642,27 @@ export function subscribeNewDocs<T extends { id: string }>(
   onAdded: (added: T[]) => void,
   onError: ErrorHandler = logError(collectionName),
 ): Unsubscribe {
+  // Solo lo reciente (margen de 5 min por si el reloj del teléfono va adelantado):
+  // no descarga documentos viejos al abrir la app. La primera carga se ignora.
   let first = true;
-  const q = query(subCol(coupleId, collectionName), orderBy('createdAt', 'desc'), limit(3));
+  const q = query(
+    subCol(coupleId, collectionName),
+    where('createdAt', '>', Timestamp.fromMillis(Date.now() - 5 * 60_000)),
+    orderBy('createdAt', 'desc'),
+    limit(5),
+  );
   return onSnapshot(
     q,
     (snap) => {
-      if (!first) {
-        const added = snap
-          .docChanges()
-          .filter((c) => c.type === 'added' && !c.doc.metadata.hasPendingWrites)
-          .map((c) => mapDoc<T>(c.doc));
-        if (added.length) onAdded(added);
+      if (first) {
+        first = false;
+        return;
       }
-      first = false;
+      const added = snap
+        .docChanges()
+        .filter((c) => c.type === 'added' && !c.doc.metadata.hasPendingWrites)
+        .map((c) => mapDoc<T>(c.doc));
+      if (added.length) onAdded(added);
     },
     onError,
   );

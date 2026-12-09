@@ -7,7 +7,8 @@ import {
   getOrCreatePendingCouple,
   markSeen,
   subscribeCouple,
-  subscribePhotos,
+  migrateBase64Photos,
+  subscribePhotosSince,
   subscribeUpcomingEvents,
   subscribeNewDocs,
   subscribePokes,
@@ -21,6 +22,8 @@ import { ARRIVED_MESSAGE } from '../constants/pokes';
 import { arrivedAlert, receivedPoke, strongBuzz } from '../utils/haptics';
 import { syncReminders } from '../services/reminders';
 import { toISODate } from '../utils/date';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { cloudinaryEnabled } from '../config/cloudinary';
 
 /** Aviso en la app por algo que hizo la pareja (ánimo, foto, calendario, avatar). */
 export interface Activity {
@@ -240,15 +243,37 @@ export function CoupleProvider({ children }: { children: React.ReactNode }) {
       setUpcomingEvents([]);
       return undefined;
     }
-    const unsubPhotos = subscribePhotos(linkedCoupleId, setRecentPhotos);
     const unsubEvents = subscribeUpcomingEvents(linkedCoupleId, toISODate(new Date()), (events) => {
       setUpcomingEvents(events);
       syncReminders(events).catch((e: Error) => console.warn('[Nosotros] recordatorios:', e.message));
     });
-    return () => {
-      unsubPhotos();
-      unsubEvents();
-    };
+    return unsubEvents;
+  }, [uid, linkedCoupleId]);
+
+  // Fotos nuevas desde la última vez que abrí Fotos (solo esas, no la galería)
+  const seenPhotosMs = userDoc?.seenPhotosAt?.toMillis?.() ?? null;
+  useEffect(() => {
+    if (!uid || !linkedCoupleId || seenPhotosMs === null) {
+      setRecentPhotos([]);
+      return undefined;
+    }
+    return subscribePhotosSince(linkedCoupleId, seenPhotosMs, setRecentPhotos);
+  }, [uid, linkedCoupleId, seenPhotosMs]);
+
+  // Pasa a Cloudinary las fotos viejas pesadas, una sola vez por teléfono y sin estorbar
+  useEffect(() => {
+    if (!uid || !linkedCoupleId || !cloudinaryEnabled()) return undefined;
+    const key = `nosotros.migrated.${linkedCoupleId}`;
+    const t = setTimeout(async () => {
+      try {
+        if (await AsyncStorage.getItem(key)) return;
+        await migrateBase64Photos(linkedCoupleId);
+        await AsyncStorage.setItem(key, '1');
+      } catch (e) {
+        console.warn('[Nosotros] migración de fotos:', (e as Error).message);
+      }
+    }, 8000);
+    return () => clearTimeout(t);
   }, [uid, linkedCoupleId]);
 
   // 7. No leídos
