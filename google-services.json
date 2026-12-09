@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "148814324379",
+    "project_id": "nosotros-219bd",
+    "storage_bucket": "nosotros-219bd.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:148814324379:android:a49d23caff4ad0d056dc3e",
+        "android_client_info": {
+          "package_name": "com.nosotros.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "148814324379-137uj5llpi54gdgvtbsio2k7tk01sbjc.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBVKKqpZUTrlaRcaARYPKw-Qy6v1Qiq7mI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "148814324379-137uj5llpi54gdgvtbsio2k7tk01sbjc.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

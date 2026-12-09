@@ -1,0 +1,259 @@
+import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Image, Pressable, View } from 'react-native';
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withRepeat,
+  withSequence,
+  withSpring,
+  withDelay,
+  withTiming,
+} from 'react-native-reanimated';
+import { ArrivedHomeButton } from '../components/ArrivedHomeButton';
+import { AvatarFace } from '../components/Avatar';
+import { NotificationPrompt } from '../components/NotificationPrompt';
+import { DaysCounterModal } from '../components/DaysCounterModal';
+import { MoodSheet } from '../components/MoodSheet';
+import { Button, IconButton, Screen, Txt } from '../components/ui';
+import { AVATAR_TAP_MESSAGE } from '../constants/pokes';
+import { getMood } from '../constants/moods';
+import { useAuth } from '../context/AuthContext';
+import { useCouple } from '../context/CoupleContext';
+import { useTheme } from '../context/ThemeContext';
+import type { RootStackParamList } from '../navigation/types';
+import { sendPoke } from '../services/firebase';
+import { daysBetween, formatRelative, tsToDate } from '../utils/date';
+import { firstName } from '../utils/format';
+import { tapMedium } from '../utils/haptics';
+import { useNow } from '../utils/hooks';
+import { EASE_OUT, enterUp, popIn } from '../utils/motion';
+
+const AVATAR_SIZE = 200;
+const POKE_COOLDOWN_MS = 1500;
+
+const HEART_EMOJIS = ['❤️', '💕', '💗', '💖'];
+
+function FloatingHeart({ onDone }: { onDone: () => void }) {
+  const progress = useSharedValue(0);
+  const cfg = useMemo(
+    () => ({
+      drift: (Math.random() - 0.5) * 120,
+      rise: 140 + Math.random() * 60,
+      spin: (Math.random() - 0.5) * 50,
+      size: 22 + Math.random() * 16,
+      delay: Math.random() * 120,
+      emoji: HEART_EMOJIS[Math.floor(Math.random() * HEART_EMOJIS.length)],
+    }),
+    [],
+  );
+
+  useEffect(() => {
+    progress.value = withDelay(cfg.delay, withTiming(1, { duration: 1300, easing: EASE_OUT }));
+    const t = setTimeout(onDone, 1300 + cfg.delay + 50);
+    return () => clearTimeout(t);
+  }, [progress, onDone, cfg.delay]);
+
+  const style = useAnimatedStyle(() => {
+    const p = progress.value;
+    return {
+      // Visible casi todo el recorrido y se desvanece al final
+      opacity: p < 0.08 ? p / 0.08 : p > 0.6 ? 1 - (p - 0.6) / 0.4 : 1,
+      transform: [
+        { translateY: -cfg.rise * p },
+        // Trayectoria en curva: se aleja hacia un lado mientras sube
+        { translateX: cfg.drift * Math.sin(p * Math.PI * 0.5) },
+        { rotate: `${cfg.spin * p}deg` },
+        { scale: p < 0.15 ? 0.4 + (p / 0.15) * 0.75 : 1.15 - (p - 0.15) * 0.25 },
+      ],
+    };
+  });
+
+  return <Animated.Text style={[{ position: 'absolute', fontSize: cfg.size }, style]}>{cfg.emoji}</Animated.Text>;
+}
+
+/** Onda que se expande desde el avatar al tocarlo */
+function Ripple({ onDone, color }: { onDone: () => void; color: string }) {
+  const p = useSharedValue(0);
+  useEffect(() => {
+    p.value = withTiming(1, { duration: 700, easing: EASE_OUT });
+    const t = setTimeout(onDone, 720);
+    return () => clearTimeout(t);
+  }, [p, onDone]);
+  const style = useAnimatedStyle(() => ({
+    opacity: 0.45 * (1 - p.value),
+    transform: [{ scale: 1 + p.value * 0.35 }],
+  }));
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[
+        { position: 'absolute', width: AVATAR_SIZE + 34, height: AVATAR_SIZE + 34, borderRadius: 999, borderWidth: 3, borderColor: color },
+        style,
+      ]}
+    />
+  );
+}
+
+export default function HomeScreen() {
+  const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const { userDoc } = useAuth();
+  const { couple, partner } = useCouple();
+  const { colors } = useTheme();
+  const now = useNow(30_000);
+
+  const [counterOpen, setCounterOpen] = useState(false);
+  const [moodOpen, setMoodOpen] = useState(false);
+  const [hearts, setHearts] = useState<number[]>([]);
+  const lastPoke = useRef(0);
+  const heartId = useRef(0);
+
+  const since = tsToDate(couple?.anniversaryDate);
+  const days = since ? Math.max(0, daysBetween(since, now)) : 0;
+  const partnerMood = partner?.currentMood ?? 'happy';
+  const moodDef = getMood(partnerMood);
+  const partnerName = firstName(partner?.displayName);
+
+  // Animaciones: respiración en reposo + rebote al tocar
+  const breathe = useSharedValue(1);
+  const bounce = useSharedValue(1);
+  useEffect(() => {
+    breathe.value = withRepeat(withTiming(1.025, { duration: 1800, easing: Easing.inOut(Easing.sin) }), -1, true);
+  }, [breathe]);
+  const avatarStyle = useAnimatedStyle(() => ({ transform: [{ scale: breathe.value * bounce.value }] }));
+
+  const removeHeart = useRef((id: number) => setHearts((h) => h.filter((x) => x !== id))).current;
+  const [ripples, setRipples] = useState<number[]>([]);
+  const removeRipple = useRef((id: number) => setRipples((r) => r.filter((x) => x !== id))).current;
+
+  const handleAvatarPress = () => {
+    tapMedium();
+    // Se aplasta rápido y vuelve con un solo rebote suave
+    bounce.value = withSequence(
+      withTiming(0.92, { duration: 90, easing: EASE_OUT }),
+      withSpring(1, { damping: 11, stiffness: 260, mass: 0.7 }),
+    );
+    const ids = [1, 2, 3].map(() => {
+      heartId.current += 1;
+      return heartId.current;
+    });
+    setHearts((h) => [...h, ...ids].slice(-18));
+    setRipples((r) => [...r, ids[0]].slice(-3));
+
+    if (!userDoc || !partner || !couple) return;
+    if (Date.now() - lastPoke.current < POKE_COOLDOWN_MS) return;
+    lastPoke.current = Date.now();
+    sendPoke({ coupleId: couple.coupleId, sender: userDoc, receiver: partner, type: 'preset', message: AVATAR_TAP_MESSAGE }).catch(
+      (e: Error) => console.warn('[Nosotros] toque:', e.message),
+    );
+  };
+
+  return (
+    <Screen>
+      {/* Barra superior */}
+      <View className="flex-row items-center justify-between px-5 pt-2">
+        <Pressable
+          onPress={() => setCounterOpen(true)}
+          accessibilityRole="button"
+          accessibilityLabel={`${days} días juntos. Ver detalle`}
+          className="flex-row items-center rounded-full border border-line bg-card px-4 py-2 active:opacity-80 dark:border-line-dark dark:bg-card-dark"
+        >
+          <Txt className="mr-1.5">❤️</Txt>
+          <Txt className="font-semibold">
+            {days === 0 ? 'Hoy empieza todo' : `${days.toLocaleString('es')} ${days === 1 ? 'día' : 'días'} juntos`}
+          </Txt>
+        </Pressable>
+        <View className="flex-row items-center">
+          <IconButton icon="settings-outline" label="Ajustes" onPress={() => navigation.navigate('Settings')} />
+          <Pressable
+            onPress={() => navigation.navigate('Settings')}
+            accessibilityLabel="Perfil"
+            className="ml-2 h-10 w-10 overflow-hidden rounded-full border border-line dark:border-line-dark"
+          >
+            {userDoc?.photoURL ? (
+              <Image source={{ uri: userDoc.photoURL }} style={{ width: '100%', height: '100%' }} />
+            ) : (
+              <AvatarFace avatarId={userDoc?.avatarId} mood={userDoc?.currentMood} size={40} />
+            )}
+          </Pressable>
+        </View>
+      </View>
+
+      <NotificationPrompt />
+
+      {/* Protagonista: avatar de la pareja */}
+      <View className="flex-1 items-center justify-center px-6">
+        <Animated.View entering={enterUp(0)} className="items-center">
+          <Txt variant="overline" tone="muted">
+          {partner ? `${partnerName} se siente` : 'Conectando con tu pareja…'}
+        </Txt>
+        <Txt variant="title" className="mb-5 mt-1">
+          {moodDef.label} {moodDef.emoji}
+        </Txt>
+        </Animated.View>
+
+        <Animated.View entering={enterUp(1)} className="items-center justify-center">
+          {ripples.map((id) => (
+            <Ripple key={id} color={colors.teal} onDone={() => removeRipple(id)} />
+          ))}
+          {hearts.map((id) => (
+            <FloatingHeart key={id} onDone={() => removeHeart(id)} />
+          ))}
+          <Pressable onPress={handleAvatarPress} accessibilityRole="button" accessibilityLabel={`Enviar un toque a ${partnerName}`}>
+            <Animated.View
+              style={[
+                {
+                  padding: 14,
+                  borderRadius: 999,
+                  borderWidth: 3,
+                  borderColor: `${colors.teal}66`,
+                  backgroundColor: colors.tealSoft,
+                },
+                avatarStyle,
+              ]}
+            >
+              <Animated.View key={`${partner?.avatarId}-${partnerMood}`} entering={popIn}>
+                <AvatarFace avatarId={partner?.avatarId} mood={partnerMood} size={AVATAR_SIZE} />
+              </Animated.View>
+            </Animated.View>
+          </Pressable>
+        </Animated.View>
+        <Txt variant="caption" tone="muted" className="mt-3">
+          Toca para enviarle un toque
+        </Txt>
+
+        {/* Burbuja de estado */}
+        <Animated.View entering={enterUp(2)} className="mt-6 w-full items-center">
+          <View
+            className="h-3 w-3 border-l border-t border-line bg-card dark:border-line-dark dark:bg-card-dark"
+            style={{ transform: [{ rotate: '45deg' }], marginBottom: -7, zIndex: 1 }}
+          />
+          <View className="w-full rounded-xl border border-line bg-card px-4 py-3 dark:border-line-dark dark:bg-card-dark">
+            <View className="flex-row items-start">
+              <Txt className="mr-2 text-lg">💬</Txt>
+              <View className="flex-1">
+                <Txt className="text-[16px] font-medium">
+                  {partner?.moodText ? `“${partner.moodText}” ${moodDef.emoji}` : `${partnerName} aún no ha escrito nada hoy`}
+                </Txt>
+                <Txt variant="caption" tone="muted" className="mt-1">
+                  • {formatRelative(tsToDate(partner?.moodUpdatedAt), now)}
+                </Txt>
+              </View>
+            </View>
+          </View>
+        </Animated.View>
+      </View>
+
+      {/* Acceso rápido */}
+      <View className="flex-row items-center justify-between px-5 pb-4">
+        <ArrivedHomeButton variant="compact" />
+        <Button title="Actualizar mi mood" icon="add-circle-outline" variant="outline" onPress={() => setMoodOpen(true)} />
+      </View>
+
+      <DaysCounterModal visible={counterOpen} onClose={() => setCounterOpen(false)} since={since} now={now} />
+      <MoodSheet visible={moodOpen} onClose={() => setMoodOpen(false)} />
+    </Screen>
+  );
+}

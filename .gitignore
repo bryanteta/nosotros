@@ -1,0 +1,13 @@
+node_modules/
+.expo/
+dist/
+android/
+ios/
+*.log
+
+# Construcción local del APK (la llave de firma y sus contraseñas NO se suben)
+credentials.json
+credentials/
+*.jks
+*.keystore
+apk/

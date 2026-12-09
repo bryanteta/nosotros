@@ -1,0 +1,146 @@
+import {
+  GoogleSignin,
+  isErrorWithCode,
+  isSuccessResponse,
+  statusCodes,
+} from '@react-native-google-signin/google-signin';
+import { GoogleAuthProvider, type User, onAuthStateChanged, signInWithCredential, signOut } from 'firebase/auth';
+import type { Unsubscribe } from 'firebase/firestore';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { googleAuthConfig } from '../config/firebaseConfig';
+import { auth, ensureUserDoc, savePushToken, subscribeUser } from '../services/firebase';
+import { registerForPushNotifications } from '../services/notifications';
+import type { UserDoc } from '../types';
+
+// Inicio de sesión nativo de Google (sin navegador). El idToken se emite para el
+// cliente web, que es el que Firebase Auth reconoce.
+GoogleSignin.configure({
+  webClientId: googleAuthConfig.webClientId,
+  iosClientId: googleAuthConfig.iosClientId,
+});
+
+interface AuthContextValue {
+  firebaseUser: User | null;
+  userDoc: UserDoc | null;
+  initializing: boolean;
+  signingIn: boolean;
+  googleReady: boolean;
+  authError: string | null;
+  signInWithGoogle: () => Promise<void>;
+  signOutUser: () => Promise<void>;
+  /** Pide permiso y registra este teléfono para recibir push. Lanza un error con el motivo si falla. */
+  enableNotifications: () => Promise<void>;
+}
+
+const AuthContext = createContext<AuthContextValue | null>(null);
+
+export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [userDoc, setUserDoc] = useState<UserDoc | null>(null);
+  const [initializing, setInitializing] = useState(true);
+  const [signingIn, setSigningIn] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+
+  // Sesión de Firebase + documento del usuario en tiempo real
+  useEffect(() => {
+    let unsubDoc: Unsubscribe | null = null;
+    const unsubAuth = onAuthStateChanged(auth, async (user) => {
+      unsubDoc?.();
+      unsubDoc = null;
+      setFirebaseUser(user);
+      if (!user) {
+        setUserDoc(null);
+        setInitializing(false);
+        return;
+      }
+      try {
+        await ensureUserDoc(user);
+      } catch (e) {
+        setAuthError(`No pudimos preparar tu perfil: ${(e as Error).message}`);
+      }
+      unsubDoc = subscribeUser(
+        user.uid,
+        (doc) => {
+          setUserDoc(doc);
+          setInitializing(false);
+        },
+        () => setInitializing(false),
+      );
+      registerForPushNotifications()
+        .then((token) => (token ? savePushToken(user.uid, token) : undefined))
+        .catch((e: Error) => console.warn('[Nosotros] push:', e.message));
+    });
+    return () => {
+      unsubAuth();
+      unsubDoc?.();
+    };
+  }, []);
+
+  const signInWithGoogle = useCallback(async () => {
+    setAuthError(null);
+    setSigningIn(true);
+    try {
+      await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
+      const response = await GoogleSignin.signIn();
+      if (!isSuccessResponse(response)) return; // canceló la ventana de Google
+      const idToken = response.data.idToken;
+      if (!idToken) throw new Error('Google no devolvió un token válido.');
+      await signInWithCredential(auth, GoogleAuthProvider.credential(idToken));
+    } catch (e) {
+      if (isErrorWithCode(e)) {
+        if (e.code === statusCodes.SIGN_IN_CANCELLED) return;
+        if (e.code === statusCodes.IN_PROGRESS) return;
+        if (e.code === statusCodes.PLAY_SERVICES_NOT_AVAILABLE) {
+          setAuthError('Tu teléfono necesita Google Play Services actualizado.');
+          return;
+        }
+        setAuthError(`No pudimos iniciar sesión con Google (código ${e.code}).`);
+        return;
+      }
+      setAuthError(`No pudimos iniciar sesión: ${(e as Error).message}`);
+    } finally {
+      setSigningIn(false);
+    }
+  }, []);
+
+  const enableNotifications = useCallback(async () => {
+    const uid = auth.currentUser?.uid;
+    if (!uid) return;
+    const token = await registerForPushNotifications();
+    if (!token) throw new Error('No se concedió el permiso de notificaciones.');
+    await savePushToken(uid, token);
+  }, []);
+
+  const signOutUser = useCallback(async () => {
+    if (auth.currentUser) {
+      // Este dispositivo deja de recibir notificaciones de la pareja
+      await savePushToken(auth.currentUser.uid, '').catch(() => undefined);
+    }
+    await GoogleSignin.signOut().catch(() => undefined);
+    await signOut(auth);
+  }, []);
+
+  const value = useMemo<AuthContextValue>(
+    () => ({
+      firebaseUser,
+      userDoc,
+      initializing,
+      signingIn,
+      googleReady: true,
+      authError,
+      signInWithGoogle,
+      signOutUser,
+      enableNotifications,
+    }),
+    [firebaseUser, userDoc, initializing, signingIn, authError, signInWithGoogle, signOutUser, enableNotifications],
+  );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
+export function useAuth(): AuthContextValue {
+  const ctx = useContext(AuthContext);
+  if (!ctx) throw new Error('useAuth debe usarse dentro de AuthProvider');
+  return ctx;
+}

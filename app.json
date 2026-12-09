@@ -1,0 +1,69 @@
+{
+  "expo": {
+    "name": "Nosotros",
+    "slug": "nosotros",
+    "scheme": "nosotros",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "icon": "./assets/icon.png",
+    "ios": {
+      "bundleIdentifier": "com.nosotros.app",
+      "supportsTablet": false,
+      "infoPlist": {
+        "NSCameraUsageDescription": "Nosotros usa la cámara para enviar fotos instantáneas a tu pareja.",
+        "UIBackgroundModes": [
+          "remote-notification"
+        ]
+      }
+    },
+    "android": {
+      "package": "com.nosotros.app",
+      "permissions": [
+        "CAMERA",
+        "VIBRATE",
+        "POST_NOTIFICATIONS",
+        "android.permission.CAMERA"
+      ],
+      "edgeToEdgeEnabled": true,
+      "adaptiveIcon": { "foregroundImage": "./assets/adaptive-icon.png", "backgroundColor": "#E26D74" },
+      "googleServicesFile": "./google-services.json"
+    },
+    "plugins": [
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Nosotros usa la cámara para enviar fotos instantáneas a tu pareja.",
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/notification-icon.png",
+          "color": "#E26D74",
+          "defaultChannel": "default"
+        }
+      ],
+      "expo-font",
+      "expo-web-browser",
+      "@react-native-community/datetimepicker",
+      [
+        "@react-native-google-signin/google-signin",
+        { "iosUrlScheme": "com.googleusercontent.apps.148814324379-137uj5llpi54gdgvtbsio2k7tk01sbjc" }
+      ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "195a1a3c-aaaa-49eb-a75e-76ce0a1aa9a9"
+      }
+    },
+    "owner": "betrayal503",
+    "runtimeVersion": { "policy": "appVersion" },
+    "updates": {
+      "url": "https://u.expo.dev/195a1a3c-aaaa-49eb-a75e-76ce0a1aa9a9",
+      "requestHeaders": { "expo-channel-name": "preview" }
+    }
+  }
+}

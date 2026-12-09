@@ -1,0 +1,106 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function uid() { return request.auth.uid; }
+    function coupleData(coupleId) {
+      return get(/databases/$(database)/documents/couples/$(coupleId)).data;
+    }
+    function isMember(coupleId) {
+      let c = coupleData(coupleId);
+      return signedIn() && (c.user1Id == uid() || c.user2Id == uid());
+    }
+    // Estado de la pareja DESPUÉS de la escritura (transacción de vinculación)
+    function isMemberAfter(coupleId) {
+      let c = getAfter(/databases/$(database)/documents/couples/$(coupleId)).data;
+      return c.user1Id == uid() || c.user2Id == uid();
+    }
+    function myCoupleId() {
+      return get(/databases/$(database)/documents/users/$(uid())).data.coupleId;
+    }
+
+    // ── Usuarios ──────────────────────────────────────────────────────────
+    match /users/{userId} {
+      allow read: if signedIn() && (
+        userId == uid() ||
+        (resource.data.coupleId != null && resource.data.coupleId == myCoupleId())
+      );
+      allow create: if signedIn() && userId == uid()
+        && request.resource.data.uid == uid()
+        && request.resource.data.coupleId == null;
+      allow update: if signedIn() && userId == uid()
+        && request.resource.data.uid == uid()
+        && (
+          request.resource.data.coupleId == resource.data.coupleId ||
+          request.resource.data.coupleId == null ||
+          isMemberAfter(request.resource.data.coupleId)
+        );
+      allow delete: if false;
+    }
+
+    // ── Parejas ───────────────────────────────────────────────────────────
+    match /couples/{coupleId} {
+      // Los códigos pendientes (user2Id == null) se pueden buscar para vincularse
+      allow get: if signedIn() && (
+        resource == null ||
+        resource.data.user2Id == null ||
+        resource.data.user1Id == uid() ||
+        resource.data.user2Id == uid()
+      );
+      allow list: if signedIn() && (
+        resource.data.user2Id == null ||
+        resource.data.user1Id == uid() ||
+        resource.data.user2Id == uid()
+      );
+      allow create: if signedIn()
+        && request.resource.data.coupleId == coupleId
+        && request.resource.data.user1Id == uid()
+        && request.resource.data.user2Id == null
+        && request.resource.data.inviteCode is string
+        && request.resource.data.inviteCode.size() == 6;
+      allow update: if signedIn() && (
+        // Miembros: solo pueden cambiar la fecha de aniversario
+        ((resource.data.user1Id == uid() || resource.data.user2Id == uid())
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['anniversaryDate']))
+        ||
+        // Vinculación: alguien distinto al creador ocupa el lugar vacío
+        (resource.data.user2Id == null
+          && resource.data.user1Id != uid()
+          && request.resource.data.user2Id == uid()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['user2Id']))
+      );
+      allow delete: if signedIn() && (resource.data.user1Id == uid() || resource.data.user2Id == uid());
+
+      match /mood_history/{entryId} {
+        allow read: if isMember(coupleId);
+        allow create: if isMember(coupleId) && request.resource.data.userId == uid();
+        allow update, delete: if false;
+      }
+
+      match /calendar_events/{eventId} {
+        allow read: if isMember(coupleId);
+        allow create: if isMember(coupleId) && request.resource.data.createdBy == uid();
+        allow update, delete: if isMember(coupleId);
+      }
+
+      match /instant_photos/{photoId} {
+        allow read: if isMember(coupleId);
+        // La foto va comprimida dentro del documento (data URI JPEG, < 1 MiB)
+        allow create: if isMember(coupleId)
+          && request.resource.data.senderId == uid()
+          && request.resource.data.imageUrl is string
+          && request.resource.data.imageUrl.matches('^data:image/jpeg;base64,.*')
+          && request.resource.data.imageUrl.size() < 950000;
+        allow delete: if isMember(coupleId) && resource.data.senderId == uid();
+        allow update: if false;
+      }
+
+      match /pokes/{pokeId} {
+        allow read: if isMember(coupleId);
+        allow create: if isMember(coupleId) && request.resource.data.senderId == uid();
+        allow update, delete: if false;
+      }
+    }
+  }
+}
