@@ -6,7 +6,7 @@
  * nosotros_unsigned con "Return delete token" activado, y pega aquí tu Cloud name.
  */
 export const CLOUDINARY = {
-  cloudName: '',
+  cloudName: 'bqoz6efz',
   uploadPreset: 'nosotros_unsigned',
 } as const;
 
