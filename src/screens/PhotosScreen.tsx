@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useIsFocused } from '@react-navigation/native';
 import { CameraView, type CameraType, type FlashMode, useCameraPermissions } from 'expo-camera';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Dimensions, Image, Modal, Pressable, View } from 'react-native';
+import { ActivityIndicator, Alert, Dimensions, Image, Modal, Pressable, Text, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button, Input, Screen, SectionTitle, Txt } from '../components/ui';
@@ -10,7 +10,16 @@ import { useAuth } from '../context/AuthContext';
 import { useCouple } from '../context/CoupleContext';
 import { useTheme } from '../context/ThemeContext';
 import { imageUrl } from '../config/cloudinary';
-import { deleteInstantPhoto, subscribePhotos, uploadInstantPhoto } from '../services/firebase';
+import {
+  PHOTOS_PAGE,
+  REACTIONS,
+  deleteInstantPhoto,
+  subscribePhotos,
+  togglePhotoReaction,
+  uploadInstantPhoto,
+} from '../services/firebase';
+import { canSaveToGallery, saveToGallery } from '../services/saveImage';
+import { ImagePicker } from '../utils/optionalNative';
 import type { InstantPhoto } from '../types';
 import { daysBetween, formatRelative, tsToDate } from '../utils/date';
 import { firstName } from '../utils/format';
@@ -27,18 +36,67 @@ const FLASH_ICON: Record<FlashMode, 'flash-off' | 'flash' | 'flash-outline'> = {
   auto: 'flash-outline',
 };
 
-function PhotoGrid({ photos, onOpen }: { photos: InstantPhoto[]; onOpen: (p: InstantPhoto) => void }) {
+/** Emojis de reacción agrupados con su conteo: "❤️2 😂" */
+function reactionSummary(reactions: Record<string, string> | undefined): { emoji: string; count: number }[] {
+  const counts = new Map<string, number>();
+  Object.values(reactions ?? {}).forEach((e) => counts.set(e, (counts.get(e) ?? 0) + 1));
+  return [...counts.entries()].map(([emoji, count]) => ({ emoji, count }));
+}
+
+function PhotoGrid({
+  photos,
+  onOpen,
+  onReact,
+}: {
+  photos: InstantPhoto[];
+  onOpen: (p: InstantPhoto) => void;
+  onReact: (p: InstantPhoto) => void;
+}) {
   return (
     <View className="flex-row flex-wrap">
-      {photos.map((p, i) => (
+      {photos.map((p, i) => {
+        const summary = reactionSummary(p.reactions);
+        return (
+          <Pressable
+            key={p.id}
+            onPress={() => onOpen(p)}
+            onLongPress={() => onReact(p)}
+            delayLongPress={300}
+            accessibilityLabel={p.caption || 'Foto'}
+            accessibilityHint="Mantén presionado para reaccionar"
+            style={{ width: THUMB, height: THUMB, marginRight: i % 3 === 2 ? 0 : 8, marginBottom: 8 }}
+            className="overflow-hidden rounded-lg bg-line dark:bg-line-dark"
+          >
+            <Image source={{ uri: imageUrl(p.imageUrl, 400) }} style={{ width: '100%', height: '100%' }} />
+            {summary.length ? (
+              <View className="absolute bottom-1 left-1 flex-row rounded-full bg-black/55 px-1.5 py-0.5">
+                {summary.map((r) => (
+                  <Text key={r.emoji} className="text-[11px] text-white">
+                    {r.emoji}
+                    {r.count > 1 ? r.count : ''}
+                  </Text>
+                ))}
+              </View>
+            ) : null}
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+function ReactionBar({ photo, myUid, onPick }: { photo: InstantPhoto; myUid?: string; onPick: (emoji: string) => void }) {
+  const mine = myUid ? photo.reactions?.[myUid] : undefined;
+  return (
+    <View className="flex-row items-center justify-center rounded-full bg-white/15 px-2 py-1.5">
+      {REACTIONS.map((e) => (
         <Pressable
-          key={p.id}
-          onPress={() => onOpen(p)}
-          accessibilityLabel={p.caption || 'Foto'}
-          style={{ width: THUMB, height: THUMB, marginRight: i % 3 === 2 ? 0 : 8, marginBottom: 8 }}
-          className="overflow-hidden rounded-lg bg-line dark:bg-line-dark"
+          key={e}
+          onPress={() => onPick(e)}
+          accessibilityLabel={`Reaccionar ${e}`}
+          className={`mx-1 h-11 w-11 items-center justify-center rounded-full ${mine === e ? 'bg-white/35' : ''} active:scale-90`}
         >
-          <Image source={{ uri: imageUrl(p.imageUrl, 400) }} style={{ width: '100%', height: '100%' }} />
+          <Text style={{ fontSize: 24 }}>{e}</Text>
         </Pressable>
       ))}
     </View>
@@ -47,7 +105,7 @@ function PhotoGrid({ photos, onOpen }: { photos: InstantPhoto[]; onOpen: (p: Ins
 
 export default function PhotosScreen() {
   const { userDoc } = useAuth();
-  const { couple, partner } = useCouple();
+  const { couple, partner, unreadPhotos, markPhotosSeen } = useCouple();
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const isFocused = useIsFocused();
@@ -61,7 +119,52 @@ export default function PhotosScreen() {
   const [taking, setTaking] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [photos, setPhotos] = useState<InstantPhoto[]>([]);
-  const [viewer, setViewer] = useState<InstantPhoto | null>(null);
+  const [max, setMax] = useState(PHOTOS_PAGE);
+  // Se guarda el id para que el visor muestre los cambios en vivo (reacciones)
+  const [viewerId, setViewerId] = useState<string | null>(null);
+  const [reactId, setReactId] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const viewer = photos.find((p) => p.id === viewerId) ?? null;
+  const reactTarget = photos.find((p) => p.id === reactId) ?? null;
+  const setViewer = (p: InstantPhoto | null) => setViewerId(p?.id ?? null);
+
+  // Al estar en esta pestaña, las fotos que llegan cuentan como vistas
+  useEffect(() => {
+    if (isFocused && unreadPhotos > 0) markPhotosSeen();
+  }, [isFocused, unreadPhotos, markPhotosSeen]);
+
+  const react = (photo: InstantPhoto, emoji: string) => {
+    if (!couple || !userDoc) return;
+    tapLight();
+    setReactId(null);
+    togglePhotoReaction({ coupleId: couple.coupleId, photo, user: userDoc, partner, emoji }).catch((e: Error) =>
+      Alert.alert('No se pudo reaccionar', e.message),
+    );
+  };
+
+  const pickFromGallery = async () => {
+    if (!ImagePicker) return;
+    tapLight();
+    try {
+      const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 1 });
+      if (!res.canceled && res.assets[0]?.uri) setCaptured(res.assets[0].uri);
+    } catch (e) {
+      Alert.alert('No se pudo abrir la galería', (e as Error).message);
+    }
+  };
+
+  const save = async (photo: InstantPhoto) => {
+    setSaving(true);
+    try {
+      await saveToGallery(photo.imageUrl);
+      success();
+      Alert.alert('Guardada', 'La foto está en tu galería 📥');
+    } catch (e) {
+      Alert.alert('No se pudo guardar', (e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const removePhoto = (photo: InstantPhoto) => {
     if (!couple) return;
@@ -81,8 +184,8 @@ export default function PhotosScreen() {
   const coupleId = couple?.coupleId;
   useEffect(() => {
     if (!coupleId) return undefined;
-    return subscribePhotos(coupleId, setPhotos);
-  }, [coupleId]);
+    return subscribePhotos(coupleId, setPhotos, undefined, max);
+  }, [coupleId, max]);
 
   const { today, week, older, latestFromPartner } = useMemo(() => {
     const now = new Date();
@@ -174,6 +277,16 @@ export default function PhotosScreen() {
         >
           <Ionicons name="camera-reverse-outline" size={22} color="#FFFFFF" />
         </Pressable>
+        {ImagePicker ? (
+          <Pressable
+            onPress={pickFromGallery}
+            accessibilityLabel="Elegir de la galería"
+            className="absolute left-3 top-3 h-10 flex-row items-center rounded-full bg-black/40 px-3"
+          >
+            <Ionicons name="images-outline" size={20} color="#FFFFFF" />
+            <Text className="ml-1.5 text-[13px] font-semibold text-white">Galería</Text>
+          </Pressable>
+        ) : null}
       </View>
     );
   };
@@ -253,21 +366,46 @@ export default function PhotosScreen() {
       )}
 
       <SectionTitle>Fotos de hoy</SectionTitle>
-      {today.length ? <PhotoGrid photos={today} onOpen={setViewer} /> : <Txt tone="muted">Aún no hay fotos hoy. ¡Manda la primera! 📸</Txt>}
+      {today.length ? <PhotoGrid photos={today} onOpen={setViewer} onReact={(p) => setReactId(p.id)} /> : <Txt tone="muted">Aún no hay fotos hoy. ¡Manda la primera! 📸</Txt>}
 
       {week.length ? (
         <>
           <SectionTitle>Esta semana</SectionTitle>
-          <PhotoGrid photos={week} onOpen={setViewer} />
+          <PhotoGrid photos={week} onOpen={setViewer} onReact={(p) => setReactId(p.id)} />
         </>
       ) : null}
 
       {older.length ? (
         <>
           <SectionTitle>Anteriores</SectionTitle>
-          <PhotoGrid photos={older} onOpen={setViewer} />
+          <PhotoGrid photos={older} onOpen={setViewer} onReact={(p) => setReactId(p.id)} />
         </>
       ) : null}
+
+      {photos.length >= max ? (
+        <Button title="Ver más fotos" variant="outline" icon="chevron-down" onPress={() => setMax((n) => n + PHOTOS_PAGE)} className="mt-2" />
+      ) : null}
+      {photos.length ? (
+        <Txt variant="caption" tone="muted" className="mt-3 text-center">
+          Mantén presionada una foto para reaccionar
+        </Txt>
+      ) : null}
+
+      <Modal visible={!!reactTarget} transparent animationType="fade" onRequestClose={() => setReactId(null)}>
+        <Pressable className="flex-1 items-center justify-center bg-black/60 px-6" onPress={() => setReactId(null)}>
+          {reactTarget ? (
+            <>
+              <Image
+                source={{ uri: imageUrl(reactTarget.imageUrl, 800) }}
+                style={{ width: SCREEN_W * 0.7, height: SCREEN_W * 0.7, borderRadius: 16 }}
+              />
+              <View className="mt-4">
+                <ReactionBar photo={reactTarget} myUid={userDoc?.uid} onPick={(e) => react(reactTarget, e)} />
+              </View>
+            </>
+          ) : null}
+        </Pressable>
+      </Modal>
 
       <Modal visible={!!viewer} transparent animationType="fade" onRequestClose={() => setViewer(null)}>
         <View className="flex-1 bg-black" style={{ paddingTop: insets.top, paddingBottom: insets.bottom }}>
@@ -281,6 +419,11 @@ export default function PhotosScreen() {
               </Txt>
             </View>
             <View className="flex-row items-center">
+              {viewer && canSaveToGallery() ? (
+                <Pressable onPress={() => save(viewer)} disabled={saving} hitSlop={12} accessibilityLabel="Guardar en la galería" className="mr-5">
+                  {saving ? <ActivityIndicator color="#FFFFFF" /> : <Ionicons name="download-outline" size={24} color="#FFFFFF" />}
+                </Pressable>
+              ) : null}
               {viewer && viewer.senderId === userDoc?.uid ? (
                 <Pressable onPress={() => removePhoto(viewer)} hitSlop={12} accessibilityLabel="Borrar foto" className="mr-5">
                   <Ionicons name="trash-outline" size={24} color="#FFFFFF" />
@@ -297,9 +440,14 @@ export default function PhotosScreen() {
             ) : null}
           </View>
           {viewer?.caption ? (
-            <Txt tone="white" className="px-6 pb-6 text-center text-[17px]">
+            <Txt tone="white" className="px-6 pb-4 text-center text-[17px]">
               {viewer.caption}
             </Txt>
+          ) : null}
+          {viewer ? (
+            <View className="items-center pb-6">
+              <ReactionBar photo={viewer} myUid={userDoc?.uid} onPick={(e) => react(viewer, e)} />
+            </View>
           ) : null}
         </View>
       </Modal>

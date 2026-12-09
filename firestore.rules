@@ -47,6 +47,19 @@ service cloud.firestore {
       return v is string && v.size() < 1000 && v.matches('^https://res[.]cloudinary[.]com/.*');
     }
     // Plan B mientras no se use Cloudinary: foto comprimida dentro del documento
+    function validReminder(d) {
+      return (!('reminder' in d) || d.reminder is bool)
+        && (!('time' in d) || (d.time is string && (d.time == '' || d.time.matches('^[0-2][0-9]:[0-5][0-9]$'))));
+    }
+    // Reacciones: { uid: emoji }. Cada quien solo toca su propia clave.
+    function validReactions() {
+      let before = resource.data.get('reactions', {});
+      let after = request.resource.data.get('reactions', {});
+      let changed = after.diff(before).affectedKeys();
+      return after is map
+        && changed.hasOnly([uid()])
+        && (!(uid() in after) || after[uid()] in ['❤️','😂','😍','🥺','🔥']);
+    }
     function inlineJpeg(v) {
       return v is string && v.size() < 950000 && v.matches('^data:image/jpeg;base64,.*');
     }
@@ -138,8 +151,10 @@ service cloud.firestore {
           && request.resource.data.title is string
           && request.resource.data.title.size() <= 60
           && isDate(request.resource.data.date)
-          && shortText(request.resource.data, 'notes', 240);
+          && shortText(request.resource.data, 'notes', 240)
+          && validReminder(request.resource.data);
         allow update: if isMember(coupleId)
+          && validReminder(request.resource.data)
           && isCategory(request.resource.data.category)
           && request.resource.data.title is string
           && request.resource.data.title.size() <= 60
@@ -155,11 +170,15 @@ service cloud.firestore {
           && (cloudinaryUrl(request.resource.data.imageUrl) || inlineJpeg(request.resource.data.imageUrl))
           && request.resource.data.caption is string
           && request.resource.data.caption.size() <= 120;
-        // Solo para migrar fotos viejas a Cloudinary
-        allow update: if isMember(coupleId)
-          && cloudinaryUrl(request.resource.data.imageUrl)
-          && request.resource.data.diff(resource.data).affectedKeys()
-               .hasOnly(['imageUrl', 'imageWidth', 'imageHeight', 'publicId', 'deleteToken']);
+        allow update: if isMember(coupleId) && (
+          // Reaccionar
+          (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions']) && validReactions())
+          ||
+          // Migrar fotos viejas a Cloudinary
+          (cloudinaryUrl(request.resource.data.imageUrl)
+            && request.resource.data.diff(resource.data).affectedKeys()
+                 .hasOnly(['imageUrl', 'imageWidth', 'imageHeight', 'publicId', 'deleteToken']))
+        );
         allow delete: if isMember(coupleId);
       }
 

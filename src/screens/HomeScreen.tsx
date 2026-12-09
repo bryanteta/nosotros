@@ -25,7 +25,7 @@ import { useCouple } from '../context/CoupleContext';
 import { useTheme } from '../context/ThemeContext';
 import type { RootStackParamList } from '../navigation/types';
 import { sendPoke } from '../services/firebase';
-import { daysBetween, formatRelative, tsToDate } from '../utils/date';
+import { daysBetween, formatRelative, fromISODate, tsToDate } from '../utils/date';
 import { firstName } from '../utils/format';
 import { tapMedium } from '../utils/haptics';
 import { useNow } from '../utils/hooks';
@@ -100,7 +100,8 @@ function Ripple({ onDone, color }: { onDone: () => void; color: string }) {
 export default function HomeScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const { userDoc } = useAuth();
-  const { couple, partner } = useCouple();
+  const { couple, partner, upcomingEvents } = useCouple();
+  const nextEvent = upcomingEvents[0] ?? null;
   const { colors } = useTheme();
   const now = useNow(30_000);
 
@@ -245,6 +246,29 @@ export default function HomeScreen() {
           </View>
         </Animated.View>
       </View>
+
+      {/* Cuenta atrás del próximo plan */}
+      {nextEvent ? (
+        <Pressable
+          onPress={() => navigation.navigate('Main', { screen: 'Calendar' })}
+          accessibilityRole="button"
+          className="mx-5 mb-3 flex-row items-center rounded-xl border border-line bg-card px-4 py-3 active:opacity-80 dark:border-line-dark dark:bg-card-dark"
+        >
+          <Txt className="mr-3 text-2xl">{({ date: '🍷', intimacy: '💋', period: '🌸', habit: '🌱', other: '📌' } as Record<string, string>)[nextEvent.category] ?? '📅'}</Txt>
+          <View className="flex-1">
+            <Txt className="font-semibold" numberOfLines={1}>
+              {(() => {
+                const d = daysBetween(new Date(), fromISODate(nextEvent.date));
+                return d <= 0 ? `¡Hoy! ${nextEvent.title}` : d === 1 ? `Mañana: ${nextEvent.title}` : `Faltan ${d} días para ${nextEvent.title}`;
+              })()}
+            </Txt>
+            <Txt variant="caption" tone="muted">
+              {nextEvent.reminder ? `⏰ Aviso a las ${nextEvent.time || '09:00'}` : 'Toca para ver el calendario'}
+            </Txt>
+          </View>
+          <Txt tone="muted">›</Txt>
+        </Pressable>
+      ) : null}
 
       {/* Acceso rápido */}
       <View className="flex-row items-center justify-between px-5 pb-4">

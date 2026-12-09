@@ -28,6 +28,9 @@ export interface UserDoc {
   moodText: string;
   moodUpdatedAt: Timestamp | null;
   pushToken: string;
+  /** Última vez que abrió la pestaña de Toques / Fotos (para los no leídos) */
+  seenPokesAt?: Timestamp | null;
+  seenPhotosAt?: Timestamp | null;
 }
 
 export interface CoupleDoc {
@@ -53,6 +56,10 @@ export interface CalendarEventInput {
   /** YYYY-MM-DD */
   date: string;
   notes: string;
+  /** Avisar en los dos teléfonos ese día */
+  reminder?: boolean;
+  /** Hora del aviso "HH:mm" (vacío = 09:00) */
+  time?: string;
 }
 
 export interface CalendarEvent extends CalendarEventInput {
@@ -71,6 +78,8 @@ export interface InstantPhoto {
   publicId?: string;
   deleteToken?: string | null;
   caption: string;
+  /** { [uid]: emoji } */
+  reactions?: Record<string, string>;
   createdAt: Timestamp | null;
 }
 

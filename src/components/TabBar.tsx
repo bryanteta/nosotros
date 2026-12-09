@@ -5,6 +5,7 @@ import { Text, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { IoniconName } from '../constants/categories';
+import { useCouple } from '../context/CoupleContext';
 import { useTheme } from '../context/ThemeContext';
 import type { MainTabParamList } from '../navigation/types';
 import { tapLight } from '../utils/haptics';
@@ -24,9 +25,11 @@ function TabItem({
   focused,
   onPress,
   cfg,
+  badge = 0,
 }: {
   focused: boolean;
   onPress: () => void;
+  badge?: number;
   cfg: { icon: IoniconName; active: IoniconName; label: string };
 }) {
   const { colors } = useTheme();
@@ -51,6 +54,14 @@ function TabItem({
     >
       <Animated.View style={iconStyle}>
         <Ionicons name={focused ? cfg.active : cfg.icon} size={23} color={focused ? colors.teal : colors.muted} />
+        {badge > 0 ? (
+          <View
+            className="absolute -right-2.5 -top-1.5 h-[18px] min-w-[18px] items-center justify-center rounded-full border-2 border-card px-1 dark:border-card-dark"
+            style={{ backgroundColor: colors.coral }}
+          >
+            <Text className="text-[10px] font-bold text-white">{badge > 9 ? '9+' : badge}</Text>
+          </View>
+        ) : null}
       </Animated.View>
       <Text
         style={{ color: focused ? colors.teal : colors.muted }}
@@ -66,6 +77,8 @@ function TabItem({
 export function TabBar({ state, navigation }: BottomTabBarProps) {
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
+  const { unreadPokes, unreadPhotos } = useCouple();
+  const badges: Partial<Record<keyof MainTabParamList, number>> = { Pokes: unreadPokes, Photos: unreadPhotos };
 
   return (
     <View
@@ -116,7 +129,7 @@ export function TabBar({ state, navigation }: BottomTabBarProps) {
           );
         }
 
-        return <TabItem key={route.key} focused={focused} onPress={onPress} cfg={cfg} />;
+        return <TabItem key={route.key} focused={focused} onPress={onPress} cfg={cfg} badge={badges[route.name as keyof MainTabParamList]} />;
       })}
     </View>
   );

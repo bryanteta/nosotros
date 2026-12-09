@@ -1,5 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useEffect, useState } from 'react';
+import { useIsFocused } from '@react-navigation/native';
+import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, ScrollView, Text, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withSequence, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -19,7 +20,14 @@ import { useNow } from '../utils/hooks';
 
 export default function PokesScreen() {
   const { userDoc } = useAuth();
-  const { couple, partner, recentPokes } = useCouple();
+  const { couple, partner, recentPokes, unreadPokes, markPokesSeen } = useCouple();
+  const isFocused = useIsFocused();
+  const lastSentAt = useRef(0);
+
+  // Al estar en esta pestaña, todo lo que llega cuenta como visto
+  useEffect(() => {
+    if (isFocused && unreadPokes > 0) markPokesSeen();
+  }, [isFocused, unreadPokes, markPokesSeen]);
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const now = useNow(30_000);
@@ -44,6 +52,12 @@ export default function PokesScreen() {
       return;
     }
     if (sending) return;
+    // Pausa de 5 s entre toques para no saturar a la pareja
+    const wait = Math.ceil((lastSentAt.current + 5000 - Date.now()) / 1000);
+    if (wait > 0) {
+      Alert.alert('Con calma 💕', `Espera ${wait} s para mandar otro toque.`);
+      return;
+    }
     if (type === 'buzz') {
       tapHeavy();
       shake.value = withSequence(
@@ -59,6 +73,7 @@ export default function PokesScreen() {
     setSending(key);
     try {
       await sendPoke({ coupleId: couple.coupleId, sender: userDoc, receiver: partner, type, message });
+      lastSentAt.current = Date.now();
       success();
       setSentKey(key);
       if (type === 'custom') setCustom('');

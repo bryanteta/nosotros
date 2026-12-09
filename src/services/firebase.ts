@@ -122,6 +122,11 @@ export function savePushToken(uid: string, token: string): Promise<void> {
   return updateDoc(userRef(uid), { pushToken: token });
 }
 
+/** Marca como vistos los toques o las fotos (para quitar el punto de no leído). */
+export function markSeen(uid: string, what: 'pokes' | 'photos'): Promise<void> {
+  return updateDoc(userRef(uid), { [what === 'pokes' ? 'seenPokesAt' : 'seenPhotosAt']: serverTimestamp() });
+}
+
 export function updateAvatar(uid: string, avatarId: string): Promise<void> {
   return updateDoc(userRef(uid), { avatarId });
 }
@@ -278,6 +283,7 @@ export async function updateMood(params: {
 }): Promise<void> {
   const { user, coupleId, partner, mood } = params;
   const text = params.text.trim();
+  const unchanged = user.currentMood === mood && (user.moodText ?? '') === text;
   const batch = writeBatch(db);
   batch.update(userRef(user.uid), { currentMood: mood, moodText: text, moodUpdatedAt: serverTimestamp() });
   batch.set(doc(subCol(coupleId, 'mood_history')), {
@@ -288,6 +294,8 @@ export async function updateMood(params: {
   });
   await batch.commit();
 
+  // Si no cambió nada, no molestamos a la pareja con otro aviso
+  if (unchanged) return;
   const def = getMood(mood);
   await sendPushNotification(partner?.pushToken, {
     title: `${def.emoji} ${firstName(user.displayName)} ${def.phrase}`,
@@ -319,7 +327,20 @@ export async function addCalendarEvent(coupleId: string, uid: string, input: Cal
     title: input.title.trim(),
     date: input.date,
     notes: input.notes.trim(),
+    reminder: !!input.reminder,
+    time: input.time ?? '',
     createdAt: serverTimestamp(),
+  });
+}
+
+export function updateCalendarEvent(coupleId: string, eventId: string, input: CalendarEventInput): Promise<void> {
+  return updateDoc(doc(db, 'couples', coupleId, 'calendar_events', eventId), {
+    category: input.category,
+    title: input.title.trim(),
+    date: input.date,
+    notes: input.notes.trim(),
+    reminder: !!input.reminder,
+    time: input.time ?? '',
   });
 }
 
@@ -466,13 +487,44 @@ export async function migrateBase64Photos(coupleId: string): Promise<number> {
   return migrated;
 }
 
+export const PHOTOS_PAGE = 30;
+
 export function subscribePhotos(
   coupleId: string,
   onData: (photos: InstantPhoto[]) => void,
   onError: ErrorHandler = logError('fotos'),
+  max = PHOTOS_PAGE,
 ): Unsubscribe {
-  const q = query(subCol(coupleId, 'instant_photos'), orderBy('createdAt', 'desc'), limit(30));
+  const q = query(subCol(coupleId, 'instant_photos'), orderBy('createdAt', 'desc'), limit(max));
   return onSnapshot(q, (snap) => onData(snap.docs.map((d) => mapDoc<InstantPhoto>(d))), onError);
+}
+
+export const REACTIONS = ['❤️', '😂', '😍', '🥺', '🔥'] as const;
+
+/** Pone, cambia o quita (mismo emoji) mi reacción a una foto. */
+export async function togglePhotoReaction(params: {
+  coupleId: string;
+  photo: InstantPhoto;
+  user: UserDoc;
+  partner: UserDoc | null;
+  emoji: string;
+}): Promise<void> {
+  const { coupleId, photo, user, partner, emoji } = params;
+  const current = photo.reactions ?? {};
+  const removing = current[user.uid] === emoji;
+  // El mapa se reemplaza entero: se conserva la reacción de la pareja
+  const next: Record<string, string> = { ...current };
+  if (removing) delete next[user.uid];
+  else next[user.uid] = emoji;
+  await updateDoc(doc(db, 'couples', coupleId, 'instant_photos', photo.id), { reactions: next });
+
+  if (!removing && photo.senderId !== user.uid) {
+    void sendPushNotification(partner?.pushToken, {
+      title: `${emoji} ${firstName(user.displayName)} reaccionó a tu foto`,
+      body: photo.caption ? `“${photo.caption}”` : 'Toca para verla',
+      data: { kind: 'photo', action: 'reaction' },
+    });
+  }
 }
 
 // ─── Toques (pokes) ─────────────────────────────────────────────────────────
@@ -538,7 +590,7 @@ export function subscribePokes(
 
 // ─── Avisos a la pareja ─────────────────────────────────────────────────────
 
-export type ActivityKind = 'event_added' | 'event_deleted' | 'anniversary' | 'avatar';
+export type ActivityKind = 'event_added' | 'event_edited' | 'event_deleted' | 'anniversary' | 'avatar';
 
 /** Push al teléfono de la pareja por cualquier acción hecha en la app. */
 export function notifyPartner(params: {

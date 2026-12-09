@@ -25,12 +25,24 @@ import { tapLight, warning } from '../utils/haptics';
 
 const SCREEN_WIDTH = Dimensions.get('window').width;
 
-function EventRow({ event, onLongPress, authorName }: { event: CalendarEvent; onLongPress: () => void; authorName: string }) {
+function EventRow({
+  event,
+  onPress,
+  onLongPress,
+  authorName,
+  past = false,
+}: {
+  event: CalendarEvent;
+  onPress: () => void;
+  onLongPress: () => void;
+  authorName: string;
+  past?: boolean;
+}) {
   const { colors } = useTheme();
   const cat = CATEGORIES[event.category] ?? CATEGORIES.other;
   return (
-    <Pressable onLongPress={onLongPress} delayLongPress={350} className="mb-2 active:opacity-80">
-      <Card className="flex-row items-center p-3">
+    <Pressable onPress={onPress} onLongPress={onLongPress} delayLongPress={350} className="mb-2 active:opacity-80">
+      <Card className="flex-row items-center p-3" style={past ? { opacity: 0.6 } : undefined}>
         <View className="mr-3 h-10 w-10 items-center justify-center rounded-lg" style={{ backgroundColor: `${cat.color}1F` }}>
           <Ionicons name={cat.icon} size={20} color={cat.color} />
         </View>
@@ -39,7 +51,8 @@ function EventRow({ event, onLongPress, authorName }: { event: CalendarEvent; on
             {event.title}
           </Txt>
           <Txt variant="caption" tone="muted" numberOfLines={2}>
-            {formatShortDate(fromISODate(event.date))} · {cat.shortLabel} · {authorName}
+            {formatShortDate(fromISODate(event.date))}
+            {event.reminder ? ` · ⏰ ${event.time || '09:00'}` : ''} · {cat.shortLabel} · {authorName}
             {event.notes ? ` — ${event.notes}` : ''}
           </Txt>
         </View>
@@ -61,6 +74,8 @@ export default function CalendarScreen() {
   const [monthEvents, setMonthEvents] = useState<CalendarEvent[]>([]);
   const [upcoming, setUpcoming] = useState<CalendarEvent[]>([]);
   const [formOpen, setFormOpen] = useState(false);
+  const [editing, setEditing] = useState<CalendarEvent | null>(null);
+  const [past, setPast] = useState<CalendarEvent[]>([]);
   const [gridWidth, setGridWidth] = useState(0);
 
   const coupleId = couple?.coupleId;
@@ -80,6 +95,16 @@ export default function CalendarScreen() {
     return subscribeUpcomingEvents(coupleId, todayISO, setUpcoming);
   }, [coupleId, todayISO]);
 
+  // Pasados: últimos 60 días, del más reciente al más viejo
+  useEffect(() => {
+    if (!coupleId) return undefined;
+    const from = new Date();
+    from.setDate(from.getDate() - 60);
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+    return subscribeEventsBetween(coupleId, toISODate(from), toISODate(yesterday), (events) => setPast([...events].reverse()));
+  }, [coupleId, todayISO]);
+
   const visible = (e: CalendarEvent) => filters.includes(e.category);
 
   const byDay = useMemo(() => {
@@ -95,6 +120,22 @@ export default function CalendarScreen() {
 
   const selectedEvents = monthEvents.filter((e) => e.date === selected && visible(e));
   const upcomingEvents = upcoming.filter(visible).slice(0, 8);
+  const pastEvents = past.filter(visible).slice(0, 8);
+
+  const openEdit = (event: CalendarEvent) => {
+    tapLight();
+    setEditing(event);
+    setFormOpen(true);
+  };
+
+  const showOptions = (event: CalendarEvent) => {
+    warning();
+    Alert.alert(event.title, undefined, [
+      { text: 'Cancelar', style: 'cancel' },
+      { text: 'Editar', onPress: () => openEdit(event) },
+      { text: 'Eliminar', style: 'destructive', onPress: () => confirmDelete(event) },
+    ]);
+  };
 
   const changeMonth = (delta: number) => {
     tapLight();
@@ -252,7 +293,7 @@ export default function CalendarScreen() {
           <Txt tone="muted">Nada registrado este día. Toca + para añadir algo.</Txt>
         ) : (
           selectedEvents.map((e) => (
-            <EventRow key={e.id} event={e} authorName={authorName(e)} onLongPress={() => confirmDelete(e)} />
+            <EventRow key={e.id} event={e} authorName={authorName(e)} onPress={() => openEdit(e)} onLongPress={() => showOptions(e)} />
           ))
         )}
 
@@ -261,11 +302,27 @@ export default function CalendarScreen() {
           <Txt tone="muted">No hay planes próximos… ¿y si agendan una cita? 🍷</Txt>
         ) : (
           upcomingEvents.map((e) => (
-            <EventRow key={`up-${e.id}`} event={e} authorName={authorName(e)} onLongPress={() => confirmDelete(e)} />
+            <EventRow key={`up-${e.id}`} event={e} authorName={authorName(e)} onPress={() => openEdit(e)} onLongPress={() => showOptions(e)} />
           ))
         )}
+
+        {pastEvents.length ? (
+          <>
+            <SectionTitle>Pasados</SectionTitle>
+            {pastEvents.map((e) => (
+              <EventRow
+                key={`past-${e.id}`}
+                event={e}
+                past
+                authorName={authorName(e)}
+                onPress={() => openEdit(e)}
+                onLongPress={() => showOptions(e)}
+              />
+            ))}
+          </>
+        ) : null}
         <Txt variant="caption" tone="muted" className="mt-2">
-          Mantén presionado un registro para eliminarlo.
+          Toca un registro para editarlo · mantén presionado para más opciones.
         </Txt>
         <View className="h-16" />
       </Screen>
@@ -273,6 +330,7 @@ export default function CalendarScreen() {
       <Pressable
         onPress={() => {
           tapLight();
+          setEditing(null);
           setFormOpen(true);
         }}
         accessibilityRole="button"
@@ -290,7 +348,7 @@ export default function CalendarScreen() {
         <Ionicons name="add" size={30} color="#FFFFFF" />
       </Pressable>
 
-      <EventFormSheet visible={formOpen} onClose={() => setFormOpen(false)} initialDate={selected} />
+      <EventFormSheet visible={formOpen} onClose={() => setFormOpen(false)} initialDate={selected} event={editing} />
     </View>
   );
 }

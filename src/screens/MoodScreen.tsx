@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Alert, View } from 'react-native';
 import { AvatarFace } from '../components/Avatar';
 import { MoodGrid } from '../components/MoodGrid';
+import { MoodWeek } from '../components/MoodWeek';
 import { Button, Card, Input, Screen, SectionTitle, Txt } from '../components/ui';
 import { getMood, MOOD_TEXT_MAX } from '../constants/moods';
 import { useAuth } from '../context/AuthContext';
@@ -22,14 +23,17 @@ export default function MoodScreen() {
   const [mood, setMood] = useState<MoodKey>(userDoc?.currentMood ?? 'happy');
   const [text, setText] = useState('');
   const [saving, setSaving] = useState(false);
-  const [history, setHistory] = useState<MoodHistoryEntry[]>([]);
+  const [weekHistory, setWeekHistory] = useState<MoodHistoryEntry[]>([]);
 
   const todayKey = startOfDay(now).getTime();
   const coupleId = couple?.coupleId;
   useEffect(() => {
     if (!coupleId) return undefined;
-    return subscribeMoodHistorySince(coupleId, new Date(todayKey), setHistory);
+    // Últimos 7 días (hoy incluido): sirve para la semana y para el historial de hoy
+    return subscribeMoodHistorySince(coupleId, new Date(todayKey - 6 * 86_400_000), setWeekHistory);
   }, [coupleId, todayKey]);
+  const history = weekHistory.filter((e) => (tsToDate(e.createdAt)?.getTime() ?? Date.now()) >= todayKey);
+  const partnerUid = couple && userDoc ? (couple.user1Id === userDoc.uid ? couple.user2Id : couple.user1Id) : null;
 
   const save = async () => {
     if (!userDoc || !couple) return;
@@ -100,6 +104,15 @@ export default function MoodScreen() {
         </View>
         <Button title="Actualizar estado" icon="sparkles" onPress={save} loading={saving} />
       </Card>
+
+      <SectionTitle>Su semana</SectionTitle>
+      <MoodWeek
+        history={weekHistory}
+        myUid={userDoc?.uid}
+        partnerUid={partnerUid}
+        partnerName={firstName(partner?.displayName)}
+        now={now}
+      />
 
       <SectionTitle>Historial de hoy</SectionTitle>
       {history.length === 0 ? (

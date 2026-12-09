@@ -1,10 +1,14 @@
-import type { Unsubscribe } from 'firebase/firestore';
+import * as Notifications from 'expo-notifications';
+import type { Timestamp, Unsubscribe } from 'firebase/firestore';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   claimCouple,
   clearCoupleId,
   getOrCreatePendingCouple,
+  markSeen,
   subscribeCouple,
+  subscribePhotos,
+  subscribeUpcomingEvents,
   subscribeNewDocs,
   subscribePokes,
   subscribeUser,
@@ -15,6 +19,8 @@ import { getMood } from '../constants/moods';
 import { firstName } from '../utils/format';
 import { ARRIVED_MESSAGE } from '../constants/pokes';
 import { arrivedAlert, receivedPoke, strongBuzz } from '../utils/haptics';
+import { syncReminders } from '../services/reminders';
+import { toISODate } from '../utils/date';
 
 /** Aviso en la app por algo que hizo la pareja (ánimo, foto, calendario, avatar). */
 export interface Activity {
@@ -38,7 +44,16 @@ interface CoupleContextValue {
   dismissIncomingPoke: () => void;
   activity: Activity | null;
   dismissActivity: () => void;
+  /** Toques y fotos de la pareja que aún no he visto */
+  unreadPokes: number;
+  unreadPhotos: number;
+  markPokesSeen: () => void;
+  markPhotosSeen: () => void;
+  /** Próximos eventos (desde hoy) */
+  upcomingEvents: CalendarEvent[];
 }
+
+const ms = (t: Timestamp | null | undefined) => t?.toMillis?.() ?? 0;
 
 const CoupleContext = createContext<CoupleContextValue | null>(null);
 
@@ -57,6 +72,8 @@ export function CoupleProvider({ children }: { children: React.ReactNode }) {
   const [recentPokes, setRecentPokes] = useState<Poke[]>([]);
   const [incomingPoke, setIncomingPoke] = useState<Poke | null>(null);
   const [activity, setActivity] = useState<Activity | null>(null);
+  const [recentPhotos, setRecentPhotos] = useState<InstantPhoto[]>([]);
+  const [upcomingEvents, setUpcomingEvents] = useState<CalendarEvent[]>([]);
 
   // 1. Pareja vinculada
   useEffect(() => {
@@ -216,6 +233,62 @@ export function CoupleProvider({ children }: { children: React.ReactNode }) {
 
   const dismissActivity = useCallback(() => setActivity(null), []);
 
+  // 6. Fotos recientes (para los no leídos) y próximos eventos (recordatorios + cuenta atrás)
+  useEffect(() => {
+    if (!uid || !linkedCoupleId) {
+      setRecentPhotos([]);
+      setUpcomingEvents([]);
+      return undefined;
+    }
+    const unsubPhotos = subscribePhotos(linkedCoupleId, setRecentPhotos);
+    const unsubEvents = subscribeUpcomingEvents(linkedCoupleId, toISODate(new Date()), (events) => {
+      setUpcomingEvents(events);
+      syncReminders(events).catch((e: Error) => console.warn('[Nosotros] recordatorios:', e.message));
+    });
+    return () => {
+      unsubPhotos();
+      unsubEvents();
+    };
+  }, [uid, linkedCoupleId]);
+
+  // 7. No leídos
+  const seenPokesAt = userDoc?.seenPokesAt;
+  const seenPhotosAt = userDoc?.seenPhotosAt;
+  useEffect(() => {
+    // Primera vez con esta versión: todo lo anterior cuenta como visto
+    if (!uid || !userDoc) return;
+    if (userDoc.seenPokesAt === undefined) markSeen(uid, 'pokes').catch(() => undefined);
+    if (userDoc.seenPhotosAt === undefined) markSeen(uid, 'photos').catch(() => undefined);
+  }, [uid, userDoc]);
+
+  const unreadPokes = useMemo(() => {
+    if (!uid || seenPokesAt === undefined) return 0;
+    return recentPokes.filter((p) => p.senderId !== uid && ms(p.createdAt) > ms(seenPokesAt)).length;
+  }, [recentPokes, seenPokesAt, uid]);
+  const unreadPhotos = useMemo(() => {
+    if (!uid || seenPhotosAt === undefined) return 0;
+    return recentPhotos.filter((p) => p.senderId !== uid && ms(p.createdAt) > ms(seenPhotosAt)).length;
+  }, [recentPhotos, seenPhotosAt, uid]);
+
+  // Número en el ícono de la app
+  useEffect(() => {
+    Notifications.setBadgeCountAsync(unreadPokes + unreadPhotos).catch(() => undefined);
+  }, [unreadPokes, unreadPhotos]);
+
+  const lastMark = useRef<Record<string, number>>({});
+  const mark = useCallback(
+    (what: 'pokes' | 'photos') => {
+      if (!uid) return;
+      const now = Date.now();
+      if (now - (lastMark.current[what] ?? 0) < 2000) return; // como mucho una escritura cada 2 s
+      lastMark.current[what] = now;
+      markSeen(uid, what).catch(() => undefined);
+    },
+    [uid],
+  );
+  const markPokesSeen = useCallback(() => mark('pokes'), [mark]);
+  const markPhotosSeen = useCallback(() => mark('photos'), [mark]);
+
   const dismissIncomingPoke = useCallback(() => setIncomingPoke(null), []);
   const retryPending = useCallback(() => setPendingAttempt((n) => n + 1), []);
 
@@ -232,8 +305,31 @@ export function CoupleProvider({ children }: { children: React.ReactNode }) {
       dismissIncomingPoke,
       activity,
       dismissActivity,
+      unreadPokes,
+      unreadPhotos,
+      markPokesSeen,
+      markPhotosSeen,
+      upcomingEvents,
     }),
-    [couple, partner, pendingCode, pendingError, retryPending, coupleLoading, coupleId, recentPokes, incomingPoke, dismissIncomingPoke, activity, dismissActivity],
+    [
+      couple,
+      partner,
+      pendingCode,
+      pendingError,
+      retryPending,
+      coupleLoading,
+      coupleId,
+      recentPokes,
+      incomingPoke,
+      dismissIncomingPoke,
+      activity,
+      dismissActivity,
+      unreadPokes,
+      unreadPhotos,
+      markPokesSeen,
+      markPhotosSeen,
+      upcomingEvents,
+    ],
   );
 
   return <CoupleContext.Provider value={value}>{children}</CoupleContext.Provider>;

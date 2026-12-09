@@ -27,7 +27,10 @@
         "android.permission.CAMERA"
       ],
       "edgeToEdgeEnabled": true,
-      "adaptiveIcon": { "foregroundImage": "./assets/adaptive-icon.png", "backgroundColor": "#E26D74" },
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#E26D74"
+      },
       "googleServicesFile": "./google-services.json"
     },
     "plugins": [
@@ -51,7 +54,23 @@
       "@react-native-community/datetimepicker",
       [
         "@react-native-google-signin/google-signin",
-        { "iosUrlScheme": "com.googleusercontent.apps.148814324379-137uj5llpi54gdgvtbsio2k7tk01sbjc" }
+        {
+          "iosUrlScheme": "com.googleusercontent.apps.148814324379-137uj5llpi54gdgvtbsio2k7tk01sbjc"
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Nosotros usa tu galería para que elijas fotos para tu pareja."
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Nosotros usa tu galería para guardar las fotos que te manda tu pareja.",
+          "savePhotosPermission": "Nosotros guarda en tu galería las fotos que elijas.",
+          "isAccessMediaLocationEnabled": false
+        }
       ]
     ],
     "extra": {
@@ -60,10 +79,14 @@
       }
     },
     "owner": "betrayal503",
-    "runtimeVersion": { "policy": "appVersion" },
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
     "updates": {
       "url": "https://u.expo.dev/195a1a3c-aaaa-49eb-a75e-76ce0a1aa9a9",
-      "requestHeaders": { "expo-channel-name": "preview" }
+      "requestHeaders": {
+        "expo-channel-name": "preview"
+      }
     }
   }
 }
