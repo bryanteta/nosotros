@@ -102,7 +102,11 @@ export async function ensureUserDoc(user: User): Promise<void> {
       pushToken: '',
     });
   } else {
-    await updateDoc(r, base);
+    // Solo si cambió algo, y sin esperar: si Firestore no acepta escrituras
+    // (p. ej. cuota agotada) la app no debe quedarse en la pantalla de inicio.
+    const old = snap.data();
+    const changed = (Object.keys(base) as (keyof typeof base)[]).some((k) => old[k] !== base[k]);
+    if (changed) updateDoc(r, base).catch((e: Error) => console.warn('[Nosotros] perfil:', e.message));
   }
 }
 
