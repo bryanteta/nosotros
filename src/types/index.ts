@@ -64,7 +64,12 @@ export interface CalendarEvent extends CalendarEventInput {
 export interface InstantPhoto {
   id: string;
   senderId: string;
+  /** URL de Cloudinary, o data URI en las fotos viejas */
   imageUrl: string;
+  imageWidth?: number;
+  imageHeight?: number;
+  publicId?: string;
+  deleteToken?: string | null;
   caption: string;
   createdAt: Timestamp | null;
 }

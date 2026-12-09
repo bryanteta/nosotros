@@ -101,6 +101,14 @@ export async function registerForPushNotifications(): Promise<string | null> {
   return token.data;
 }
 
+/** Registra el teléfono solo si el permiso ya estaba concedido (no muestra ninguna ventana). */
+export async function registerIfAlreadyAllowed(): Promise<string | null> {
+  if (!Device.isDevice) return null;
+  const { status } = await Notifications.getPermissionsAsync();
+  if (status !== 'granted') return null;
+  return registerForPushNotifications();
+}
+
 export interface PushPayload {
   title: string;
   body: string;

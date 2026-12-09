@@ -3,6 +3,7 @@ import { getApp, getApps, initializeApp } from 'firebase/app';
 import {
   type Auth,
   type User,
+  deleteUser,
   getAuth,
   getReactNativePersistence,
   initializeAuth,
@@ -31,6 +32,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
+import { cloudinaryEnabled, deleteImage, uploadImage, uploadImageFromDataUri } from '../config/cloudinary';
 import { firebaseConfig } from '../config/firebaseConfig';
 import { getMood } from '../constants/moods';
 import { ARRIVED_MESSAGE } from '../constants/pokes';
@@ -138,13 +140,13 @@ export function subscribeCouple(
   );
 }
 
+const inviteRef = (code: string) => doc(db, 'invite_codes', code);
+
 async function uniqueInviteCode(): Promise<string> {
   for (let attempt = 0; attempt < 10; attempt += 1) {
     const code = generateInviteCode();
-    const clash = await getDocs(
-      query(couplesCol(), where('inviteCode', '==', code), where('user2Id', '==', null), limit(1)),
-    );
-    if (clash.empty) return code;
+    const clash = await getDoc(inviteRef(code));
+    if (!clash.exists()) return code;
   }
   throw new Error('No se pudo generar un código único. Inténtalo de nuevo.');
 }
@@ -152,13 +154,19 @@ async function uniqueInviteCode(): Promise<string> {
 /** Devuelve (o crea) el documento de pareja "pendiente" del usuario con su código de invitación. */
 export async function getOrCreatePendingCouple(uid: string): Promise<string> {
   const existing = await getDocs(
-    query(couplesCol(), where('user1Id', '==', uid), where('user2Id', '==', null), limit(1)),
+    query(couplesCol(), where('user1Id', '==', uid), where('user2Id', '==', null)),
   );
-  if (!existing.empty) return existing.docs[0].id;
+  for (const d of existing.docs) {
+    const code = d.data().inviteCode as string;
+    // Códigos viejos (6 letras, sin entrada en invite_codes) ya no sirven: se reemplazan
+    if (code?.length === 8 && (await getDoc(inviteRef(code))).exists()) return d.id;
+    await deleteDoc(d.ref).catch(() => undefined);
+  }
 
   const code = await uniqueInviteCode();
   const r = doc(couplesCol());
-  await setDoc(r, {
+  const batch = writeBatch(db);
+  batch.set(r, {
     coupleId: r.id,
     inviteCode: code,
     user1Id: uid,
@@ -166,32 +174,38 @@ export async function getOrCreatePendingCouple(uid: string): Promise<string> {
     anniversaryDate: null,
     createdAt: serverTimestamp(),
   });
+  batch.set(inviteRef(code), { code, coupleId: r.id, createdBy: uid, createdAt: serverTimestamp() });
+  await batch.commit();
   return r.id;
 }
 
 /** Se une a la pareja dueña del código. La otra persona se entera en tiempo real. */
 export async function linkWithCode(uid: string, rawCode: string): Promise<string> {
   const code = normalizeInviteCode(rawCode);
-  if (code.length !== 6) throw new Error('El código debe tener 6 caracteres.');
+  if (code.length !== 8) throw new Error('El código debe tener 8 caracteres.');
 
-  const found = await getDocs(
-    query(couplesCol(), where('inviteCode', '==', code), where('user2Id', '==', null), limit(1)),
-  );
-  if (found.empty) throw new Error('No encontramos ese código o ya fue usado.');
-  const target = found.docs[0];
-  if (target.data().user1Id === uid) throw new Error('Ese es tu propio código. Compártelo con tu pareja.');
+  const codeSnap = await getDoc(inviteRef(code));
+  if (!codeSnap.exists()) throw new Error('No encontramos ese código o ya fue usado.');
+  const coupleId = codeSnap.data().coupleId as string;
+  const target = coupleRef(coupleId);
 
   await runTransaction(db, async (tx) => {
-    const fresh = await tx.get(target.ref);
+    const fresh = await tx.get(target);
     if (!fresh.exists() || fresh.data().user2Id) throw new Error('Este código ya fue usado.');
-    tx.update(target.ref, { user2Id: uid });
-    tx.update(userRef(uid), { coupleId: target.id });
+    if (fresh.data().user1Id === uid) throw new Error('Ese es tu propio código. Compártelo con tu pareja.');
+    tx.update(target, { user2Id: uid });
+    tx.update(userRef(uid), { coupleId });
+    tx.delete(inviteRef(code));
   });
 
-  // Limpia el código pendiente propio, que ya no se usará.
+  // Limpia mi pareja pendiente y su código, que ya no se usarán.
   const mine = await getDocs(query(couplesCol(), where('user1Id', '==', uid), where('user2Id', '==', null)));
-  await Promise.all(mine.docs.filter((d) => d.id !== target.id).map((d) => deleteDoc(d.ref)));
-  return target.id;
+  for (const d of mine.docs) {
+    const own = d.data().inviteCode as string | undefined;
+    if (own) await deleteDoc(inviteRef(own)).catch(() => undefined);
+    await deleteDoc(d.ref).catch(() => undefined);
+  }
+  return coupleId;
 }
 
 /** Quien creó el código confirma la vinculación al ver que su pareja se unió. */
@@ -203,11 +217,43 @@ export function clearCoupleId(uid: string): Promise<void> {
   return updateDoc(userRef(uid), { coupleId: null });
 }
 
+async function deleteCollection(coupleId: string, name: string): Promise<void> {
+  const snap = await getDocs(subCol(coupleId, name));
+  // Un batch admite 500 operaciones
+  for (let i = 0; i < snap.docs.length; i += 400) {
+    const batch = writeBatch(db);
+    snap.docs.slice(i, i + 400).forEach((d) => batch.delete(d.ref));
+    await batch.commit();
+  }
+}
+
+/**
+ * Desvincula y borra TODO lo compartido (ánimos, calendario, fotos, toques).
+ * Firestore no borra subcolecciones solo, así que se hace aquí.
+ */
 export async function unlinkCouple(uid: string, coupleId: string): Promise<void> {
+  await Promise.all(
+    ['mood_history', 'calendar_events', 'instant_photos', 'pokes'].map((name) => deleteCollection(coupleId, name)),
+  );
   const batch = writeBatch(db);
   batch.update(userRef(uid), { coupleId: null });
   batch.delete(coupleRef(coupleId));
   await batch.commit();
+}
+
+/** Borra el perfil y la cuenta. Hay que desvincularse antes. */
+export async function deleteMyAccount(user: User): Promise<void> {
+  const snap = await getDoc(userRef(user.uid));
+  if (snap.data()?.coupleId) throw new Error('Primero desvincúlate de tu pareja.');
+  // Por si dejó un código de invitación pendiente
+  const pending = await getDocs(query(couplesCol(), where('user1Id', '==', user.uid), where('user2Id', '==', null)));
+  for (const d of pending.docs) {
+    const code = d.data().inviteCode as string | undefined;
+    if (code) await deleteDoc(inviteRef(code)).catch(() => undefined);
+    await deleteDoc(d.ref).catch(() => undefined);
+  }
+  await deleteDoc(userRef(user.uid));
+  await deleteUser(user); // puede lanzar auth/requires-recent-login
 }
 
 export function updateAnniversary(coupleId: string, date: Date): Promise<void> {
@@ -322,10 +368,7 @@ const COMPRESSION_STEPS: { width: number; compress: number }[] = [
   { width: 480, compress: 0.35 },
 ];
 
-/**
- * Comprime la foto y la devuelve como data URI (base64) para guardarla
- * directamente en Firestore: no requiere Firebase Storage ni plan de pago.
- */
+/** Plan B (sin Cloudinary): foto comprimida como data URI dentro de Firestore. */
 async function compressToDataUri(localUri: string): Promise<string> {
   for (const step of COMPRESSION_STEPS) {
     const result = await manipulateAsync(localUri, [{ resize: { width: step.width } }], {
@@ -348,12 +391,30 @@ export async function uploadInstantPhoto(params: {
   caption: string;
 }): Promise<void> {
   const { coupleId, sender, partner, localUri } = params;
-  const caption = params.caption.trim();
-  const imageUrl = await compressToDataUri(localUri);
+  const caption = params.caption.trim().slice(0, 120);
+
+  let fields: Record<string, unknown>;
+  if (cloudinaryEnabled()) {
+    // 1600 px y calidad 0.8: ~250-450 KB, de sobra para un teléfono
+    const prepared = await manipulateAsync(localUri, [{ resize: { width: 1600 } }], {
+      compress: 0.8,
+      format: SaveFormat.JPEG,
+    });
+    const image = await uploadImage(prepared.uri);
+    fields = {
+      imageUrl: image.url,
+      imageWidth: image.width,
+      imageHeight: image.height,
+      publicId: image.publicId,
+      deleteToken: image.deleteToken,
+    };
+  } else {
+    fields = { imageUrl: await compressToDataUri(localUri) };
+  }
 
   await addDoc(subCol(coupleId, 'instant_photos'), {
     senderId: sender.uid,
-    imageUrl,
+    ...fields,
     caption,
     createdAt: serverTimestamp(),
   });
@@ -363,6 +424,35 @@ export async function uploadInstantPhoto(params: {
     body: caption ? `“${caption}”` : 'Toca para verla',
     data: { kind: 'photo' },
   });
+}
+
+export async function deleteInstantPhoto(coupleId: string, photo: InstantPhoto): Promise<void> {
+  if (photo.deleteToken && cloudinaryEnabled()) {
+    // Si falla en Cloudinary (el token caduca), igual quitamos el doc para no dejarlo visible
+    await deleteImage(photo.deleteToken).catch(() => undefined);
+  }
+  await deleteDoc(doc(db, 'couples', coupleId, 'instant_photos', photo.id));
+}
+
+/** Pasa a Cloudinary las fotos viejas guardadas en base64. Devuelve cuántas migró. */
+export async function migrateBase64Photos(coupleId: string): Promise<number> {
+  if (!cloudinaryEnabled()) throw new Error('Primero configura Cloudinary.');
+  const snap = await getDocs(subCol(coupleId, 'instant_photos'));
+  let migrated = 0;
+  for (const d of snap.docs) {
+    const data = d.data();
+    if (typeof data.imageUrl !== 'string' || !data.imageUrl.startsWith('data:')) continue;
+    const image = await uploadImageFromDataUri(data.imageUrl);
+    await updateDoc(d.ref, {
+      imageUrl: image.url,
+      imageWidth: image.width,
+      imageHeight: image.height,
+      publicId: image.publicId,
+      deleteToken: image.deleteToken,
+    });
+    migrated += 1;
+  }
+  return migrated;
 }
 
 export function subscribePhotos(

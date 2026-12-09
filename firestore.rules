@@ -4,61 +4,107 @@ service cloud.firestore {
 
     function signedIn() { return request.auth != null; }
     function uid() { return request.auth.uid; }
-    function coupleData(coupleId) {
-      return get(/databases/$(database)/documents/couples/$(coupleId)).data;
+
+    function coupleData(id) {
+      return get(/databases/$(database)/documents/couples/$(id)).data;
     }
-    function isMember(coupleId) {
-      let c = coupleData(coupleId);
+    function isMember(id) {
+      let c = coupleData(id);
       return signedIn() && (c.user1Id == uid() || c.user2Id == uid());
     }
     // Estado de la pareja DESPUÉS de la escritura (transacción de vinculación)
-    function isMemberAfter(coupleId) {
-      let c = getAfter(/databases/$(database)/documents/couples/$(coupleId)).data;
+    function isMemberAfter(id) {
+      let c = getAfter(/databases/$(database)/documents/couples/$(id)).data;
       return c.user1Id == uid() || c.user2Id == uid();
     }
     function myCoupleId() {
       return get(/databases/$(database)/documents/users/$(uid())).data.coupleId;
     }
 
-    // ── Usuarios ──────────────────────────────────────────────────────────
+    function isMood(v) {
+      return v in ['happy','in_love','excited','calm','missing','tired',
+                   'hungry','bored','sad','stressed','angry','sick'];
+    }
+    function isCategory(v) {
+      return v in ['date','intimacy','period','habit','other'];
+    }
+    function isDate(v) {
+      return v is string && v.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+    function shortText(d, field, max) {
+      return !(field in d) || (d[field] is string && d[field].size() <= max);
+    }
+    // Perfil válido (se comprueba el documento completo en cada escritura)
+    function validUser(d) {
+      return d.uid == uid()
+        && shortText(d, 'displayName', 100)
+        && shortText(d, 'avatarId', 24)
+        && shortText(d, 'moodText', 80)
+        && (!('currentMood' in d) || isMood(d.currentMood))
+        && (!('pushToken' in d) || d.pushToken == null || (d.pushToken is string && d.pushToken.size() <= 200));
+    }
+    function cloudinaryUrl(v) {
+      return v is string && v.size() < 1000 && v.matches('^https://res[.]cloudinary[.]com/.*');
+    }
+    // Plan B mientras no se use Cloudinary: foto comprimida dentro del documento
+    function inlineJpeg(v) {
+      return v is string && v.size() < 950000 && v.matches('^data:image/jpeg;base64,.*');
+    }
+
+    // ── Usuarios ────────────────────────────────────────────────────────────
     match /users/{userId} {
       allow read: if signedIn() && (
         userId == uid() ||
         (resource.data.coupleId != null && resource.data.coupleId == myCoupleId())
       );
       allow create: if signedIn() && userId == uid()
-        && request.resource.data.uid == uid()
-        && request.resource.data.coupleId == null;
+        && request.resource.data.coupleId == null
+        && validUser(request.resource.data);
       allow update: if signedIn() && userId == uid()
-        && request.resource.data.uid == uid()
+        && validUser(request.resource.data)
         && (
           request.resource.data.coupleId == resource.data.coupleId ||
           request.resource.data.coupleId == null ||
           isMemberAfter(request.resource.data.coupleId)
         );
-      allow delete: if false;
+      // Eliminar cuenta: solo sin pareja vinculada
+      allow delete: if signedIn() && userId == uid() && resource.data.coupleId == null;
     }
 
-    // ── Parejas ───────────────────────────────────────────────────────────
+    // ── Códigos de invitación: se pueden consultar uno a uno, nunca listar ──
+    match /invite_codes/{code} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create: if signedIn()
+        && code.size() == 8
+        && request.resource.data.code == code
+        && request.resource.data.createdBy == uid()
+        && request.resource.data.coupleId is string;
+      allow delete: if signedIn() && (
+        resource.data.createdBy == uid() || isMemberAfter(resource.data.coupleId)
+      );
+      allow update: if false;
+    }
+
+    // ── Parejas ─────────────────────────────────────────────────────────────
     match /couples/{coupleId} {
-      // Los códigos pendientes (user2Id == null) se pueden buscar para vincularse
+      // Una pareja pendiente solo se puede leer conociendo su id (no se puede enumerar)
       allow get: if signedIn() && (
         resource == null ||
         resource.data.user2Id == null ||
         resource.data.user1Id == uid() ||
         resource.data.user2Id == uid()
       );
+      // Listar: solo las propias. Nunca las pendientes de otros.
       allow list: if signedIn() && (
-        resource.data.user2Id == null ||
-        resource.data.user1Id == uid() ||
-        resource.data.user2Id == uid()
+        resource.data.user1Id == uid() || resource.data.user2Id == uid()
       );
       allow create: if signedIn()
         && request.resource.data.coupleId == coupleId
         && request.resource.data.user1Id == uid()
         && request.resource.data.user2Id == null
         && request.resource.data.inviteCode is string
-        && request.resource.data.inviteCode.size() == 6;
+        && request.resource.data.inviteCode.size() == 8;
       allow update: if signedIn() && (
         // Miembros: solo pueden cambiar la fecha de aniversario
         ((resource.data.user1Id == uid() || resource.data.user2Id == uid())
@@ -70,36 +116,62 @@ service cloud.firestore {
           && request.resource.data.user2Id == uid()
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['user2Id']))
       );
-      allow delete: if signedIn() && (resource.data.user1Id == uid() || resource.data.user2Id == uid());
+      allow delete: if signedIn() && (
+        resource.data.user1Id == uid() || resource.data.user2Id == uid()
+      );
 
       match /mood_history/{entryId} {
         allow read: if isMember(coupleId);
-        allow create: if isMember(coupleId) && request.resource.data.userId == uid();
-        allow update, delete: if false;
+        allow create: if isMember(coupleId)
+          && request.resource.data.userId == uid()
+          && isMood(request.resource.data.mood)
+          && shortText(request.resource.data, 'text', 80);
+        allow update: if false;
+        allow delete: if isMember(coupleId);
       }
 
       match /calendar_events/{eventId} {
         allow read: if isMember(coupleId);
-        allow create: if isMember(coupleId) && request.resource.data.createdBy == uid();
-        allow update, delete: if isMember(coupleId);
+        allow create: if isMember(coupleId)
+          && request.resource.data.createdBy == uid()
+          && isCategory(request.resource.data.category)
+          && request.resource.data.title is string
+          && request.resource.data.title.size() <= 60
+          && isDate(request.resource.data.date)
+          && shortText(request.resource.data, 'notes', 240);
+        allow update: if isMember(coupleId)
+          && isCategory(request.resource.data.category)
+          && request.resource.data.title is string
+          && request.resource.data.title.size() <= 60
+          && isDate(request.resource.data.date)
+          && shortText(request.resource.data, 'notes', 240);
+        allow delete: if isMember(coupleId);
       }
 
       match /instant_photos/{photoId} {
         allow read: if isMember(coupleId);
-        // La foto va comprimida dentro del documento (data URI JPEG, < 1 MiB)
         allow create: if isMember(coupleId)
           && request.resource.data.senderId == uid()
-          && request.resource.data.imageUrl is string
-          && request.resource.data.imageUrl.matches('^data:image/jpeg;base64,.*')
-          && request.resource.data.imageUrl.size() < 950000;
-        allow delete: if isMember(coupleId) && resource.data.senderId == uid();
-        allow update: if false;
+          && (cloudinaryUrl(request.resource.data.imageUrl) || inlineJpeg(request.resource.data.imageUrl))
+          && request.resource.data.caption is string
+          && request.resource.data.caption.size() <= 120;
+        // Solo para migrar fotos viejas a Cloudinary
+        allow update: if isMember(coupleId)
+          && cloudinaryUrl(request.resource.data.imageUrl)
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['imageUrl', 'imageWidth', 'imageHeight', 'publicId', 'deleteToken']);
+        allow delete: if isMember(coupleId);
       }
 
       match /pokes/{pokeId} {
         allow read: if isMember(coupleId);
-        allow create: if isMember(coupleId) && request.resource.data.senderId == uid();
-        allow update, delete: if false;
+        allow create: if isMember(coupleId)
+          && request.resource.data.senderId == uid()
+          && request.resource.data.type in ['preset','buzz','custom']
+          && request.resource.data.message is string
+          && request.resource.data.message.size() <= 120;
+        allow update: if false;
+        allow delete: if isMember(coupleId);
       }
     }
   }

@@ -1,7 +1,14 @@
-import { DarkTheme, DefaultTheme, NavigationContainer, type Theme } from '@react-navigation/native';
+import {
+  DarkTheme,
+  DefaultTheme,
+  NavigationContainer,
+  type Theme,
+  createNavigationContainerRef,
+} from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { StatusBar } from 'expo-status-bar';
-import React, { useMemo } from 'react';
+import * as Notifications from 'expo-notifications';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useCouple } from '../context/CoupleContext';
 import { useTheme } from '../context/ThemeContext';
@@ -11,9 +18,20 @@ import SettingsScreen from '../screens/SettingsScreen';
 import SetupScreen from '../screens/SetupScreen';
 import SplashScreen from '../screens/SplashScreen';
 import MainTabs from './MainTabs';
-import type { RootStackParamList } from './types';
+import type { MainTabParamList, RootStackParamList } from './types';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
+const navigationRef = createNavigationContainerRef<RootStackParamList>();
+
+/** A qué pestaña lleva cada tipo de notificación */
+function tabForPush(data: unknown): keyof MainTabParamList {
+  const kind = (data as { kind?: string } | null)?.kind ?? '';
+  if (kind === 'photo') return 'Photos';
+  if (kind === 'mood') return 'Mood';
+  if (kind === 'poke') return 'Pokes';
+  if (kind.startsWith('event')) return 'Calendar';
+  return 'Home';
+}
 
 type Stage = 'splash' | 'login' | 'link' | 'setup' | 'main';
 
@@ -46,8 +64,37 @@ export default function RootNavigator() {
   else if (!userDoc.avatarId || !couple.anniversaryDate) stage = 'setup';
   else stage = 'main';
 
+  // Tocar una notificación abre la pestaña que corresponde. Si la app aún está
+  // arrancando, se guarda y se abre en cuanto se llega a la pantalla principal.
+  const pendingTab = useRef<keyof MainTabParamList | null>(null);
+  const stageRef = useRef(stage);
+  stageRef.current = stage;
+
+  const openPending = () => {
+    const tab = pendingTab.current;
+    if (!tab || stageRef.current !== 'main' || !navigationRef.isReady()) return;
+    pendingTab.current = null;
+    navigationRef.navigate('Main', { screen: tab });
+  };
+
+  useEffect(() => {
+    const handle = (r: Notifications.NotificationResponse | null) => {
+      if (!r) return;
+      pendingTab.current = tabForPush(r.notification.request.content.data);
+      openPending();
+    };
+    const sub = Notifications.addNotificationResponseReceivedListener(handle);
+    Notifications.getLastNotificationResponseAsync().then(handle).catch(() => undefined);
+    return () => sub.remove();
+  }, []);
+
+  useEffect(() => {
+    // Espera un instante a que se monte la pantalla principal
+    if (stage === 'main') setTimeout(openPending, 300);
+  }, [stage]);
+
   return (
-    <NavigationContainer theme={navTheme}>
+    <NavigationContainer ref={navigationRef} theme={navTheme} onReady={openPending}>
       <StatusBar style={isDark ? 'light' : 'dark'} />
       <Stack.Navigator
         screenOptions={{ headerShown: false, animation: 'fade', contentStyle: { backgroundColor: colors.paper } }}

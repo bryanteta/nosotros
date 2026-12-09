@@ -13,7 +13,8 @@ import { getAvatar } from '../constants/avatars';
 import { useAuth } from '../context/AuthContext';
 import { useCouple } from '../context/CoupleContext';
 import { useTheme } from '../context/ThemeContext';
-import { notifyPartner, unlinkCouple, updateAnniversary, updateAvatar } from '../services/firebase';
+import { cloudinaryEnabled } from '../config/cloudinary';
+import { migrateBase64Photos, notifyPartner, unlinkCouple, updateAnniversary, updateAvatar } from '../services/firebase';
 import { formatLongDate, tsToDate } from '../utils/date';
 import { firstName, formatInviteCode } from '../utils/format';
 import { success, tapLight, warning } from '../utils/haptics';
@@ -31,7 +32,8 @@ function CardHeader({ icon, color, title }: { icon: React.ComponentProps<typeof 
 
 export default function SettingsScreen() {
   const navigation = useNavigation();
-  const { userDoc, signOutUser } = useAuth();
+  const { userDoc, signOutUser, deleteAccount } = useAuth();
+  const [migrating, setMigrating] = useState(false);
   const { couple, partner } = useCouple();
   const { colors, mode, setMode } = useTheme();
   const [avatarOpen, setAvatarOpen] = useState(false);
@@ -55,7 +57,7 @@ export default function SettingsScreen() {
     warning();
     Alert.alert(
       'Desvincular pareja',
-      `Se desconectarán tú y ${firstName(partner?.displayName)}. Dejarán de compartir estado, calendario, toques y fotos. ¿Continuar?`,
+      `Se desconectarán tú y ${firstName(partner?.displayName)} y se borrará para los dos todo lo compartido: estados, calendario, toques y fotos. No se puede deshacer. ¿Continuar?`,
       [
         { text: 'Cancelar', style: 'cancel' },
         {
@@ -65,6 +67,50 @@ export default function SettingsScreen() {
         },
       ],
     );
+  };
+
+  const confirmDeleteAccount = () => {
+    warning();
+    const steps = couple
+      ? `Primero te desvincularás de ${firstName(partner?.displayName)} y se borrará todo lo compartido. Luego se borrará tu cuenta.`
+      : 'Se borrará tu perfil y tu cuenta.';
+    Alert.alert('Eliminar mi cuenta', `${steps} No se puede deshacer.`, [
+      { text: 'Cancelar', style: 'cancel' },
+      {
+        text: 'Continuar',
+        style: 'destructive',
+        onPress: () =>
+          Alert.alert('¿Seguro?', 'Esta es la última confirmación.', [
+            { text: 'Cancelar', style: 'cancel' },
+            {
+              text: 'Eliminar para siempre',
+              style: 'destructive',
+              onPress: async () => {
+                try {
+                  if (userDoc && couple) await unlinkCouple(userDoc.uid, couple.coupleId);
+                  await deleteAccount();
+                } catch (e) {
+                  Alert.alert('No se pudo eliminar la cuenta', (e as Error).message);
+                }
+              },
+            },
+          ]),
+      },
+    ]);
+  };
+
+  const migratePhotos = async () => {
+    if (!couple) return;
+    setMigrating(true);
+    try {
+      const n = await migrateBase64Photos(couple.coupleId);
+      success();
+      Alert.alert('Listo', n ? `Se pasaron ${n} fotos a la nube.` : 'No había fotos viejas por pasar.');
+    } catch (e) {
+      Alert.alert('No se pudieron pasar las fotos', (e as Error).message);
+    } finally {
+      setMigrating(false);
+    }
   };
 
   const confirmSignOut = () => {
@@ -163,6 +209,16 @@ export default function SettingsScreen() {
         </Pressable>
       </Card>
 
+      {cloudinaryEnabled() ? (
+        <Card className="mt-4">
+          <CardHeader icon="cloud-upload-outline" color={colors.teal} title="Fotos viejas" />
+          <Txt tone="muted" className="mb-3">
+            Pasa a la nube las fotos guardadas antes de Cloudinary para que la galería cargue más rápido.
+          </Txt>
+          <Button title="Pasar fotos a la nube" icon="cloud-upload-outline" variant="secondary" loading={migrating} onPress={migratePhotos} />
+        </Card>
+      ) : null}
+
       {/* Controles inferiores */}
       <View className="mt-8 flex-row items-center justify-between">
         <Button title="Cerrar sesión" icon="log-out-outline" variant="danger" onPress={confirmSignOut} />
@@ -193,7 +249,13 @@ export default function SettingsScreen() {
         </View>
       </View>
 
-      <Txt variant="caption" tone="muted" className="mt-8 text-center">
+      <Pressable onPress={confirmDeleteAccount} hitSlop={8} accessibilityRole="button" className="mt-8 items-center">
+        <Txt variant="caption" tone="coral" className="font-semibold">
+          Eliminar mi cuenta
+        </Txt>
+      </Pressable>
+
+      <Txt variant="caption" tone="muted" className="mt-4 text-center">
         Nosotros · v1.0
       </Txt>
 

@@ -4,12 +4,20 @@ import {
   isSuccessResponse,
   statusCodes,
 } from '@react-native-google-signin/google-signin';
-import { GoogleAuthProvider, type User, onAuthStateChanged, signInWithCredential, signOut } from 'firebase/auth';
+import * as Notifications from 'expo-notifications';
+import {
+  GoogleAuthProvider,
+  type User,
+  onAuthStateChanged,
+  reauthenticateWithCredential,
+  signInWithCredential,
+  signOut,
+} from 'firebase/auth';
 import type { Unsubscribe } from 'firebase/firestore';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { googleAuthConfig } from '../config/firebaseConfig';
-import { auth, ensureUserDoc, savePushToken, subscribeUser } from '../services/firebase';
-import { registerForPushNotifications } from '../services/notifications';
+import { auth, deleteMyAccount, ensureUserDoc, savePushToken, subscribeUser } from '../services/firebase';
+import { registerForPushNotifications, registerIfAlreadyAllowed } from '../services/notifications';
 import type { UserDoc } from '../types';
 
 // Inicio de sesión nativo de Google (sin navegador). El idToken se emite para el
@@ -30,6 +38,8 @@ interface AuthContextValue {
   signOutUser: () => Promise<void>;
   /** Pide permiso y registra este teléfono para recibir push. Lanza un error con el motivo si falla. */
   enableNotifications: () => Promise<void>;
+  /** Borra perfil y cuenta (hay que estar desvinculado). Vuelve a pedir Google si hace falta. */
+  deleteAccount: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -67,7 +77,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         },
         () => setInitializing(false),
       );
-      registerForPushNotifications()
+      // Sin ventana de permiso al arrancar: solo se registra si ya lo dio antes.
+      // El permiso se pide en contexto (aviso en Inicio / Ajustes).
+      registerIfAlreadyAllowed()
         .then((token) => (token ? savePushToken(user.uid, token) : undefined))
         .catch((e: Error) => console.warn('[Nosotros] push:', e.message));
     });
@@ -75,6 +87,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       unsubAuth();
       unsubDoc?.();
     };
+  }, []);
+
+  // Si el sistema cambia el token de push, se vuelve a guardar
+  useEffect(() => {
+    const sub = Notifications.addPushTokenListener(() => {
+      const uid = auth.currentUser?.uid;
+      if (!uid) return;
+      registerIfAlreadyAllowed()
+        .then((token) => (token ? savePushToken(uid, token) : undefined))
+        .catch(() => undefined);
+    });
+    return () => sub.remove();
   }, []);
 
   const signInWithGoogle = useCallback(async () => {
@@ -112,6 +136,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await savePushToken(uid, token);
   }, []);
 
+  const deleteAccount = useCallback(async () => {
+    const user = auth.currentUser;
+    if (!user) return;
+    try {
+      await deleteMyAccount(user);
+    } catch (e) {
+      if ((e as { code?: string }).code !== 'auth/requires-recent-login') throw e;
+      // Firebase pide un inicio de sesión reciente: se vuelve a abrir Google y se reintenta
+      const response = await GoogleSignin.signIn();
+      if (!isSuccessResponse(response) || !response.data.idToken) throw new Error('Cancelaste la confirmación con Google.');
+      await reauthenticateWithCredential(user, GoogleAuthProvider.credential(response.data.idToken));
+      await deleteMyAccount(user);
+    }
+    await GoogleSignin.signOut().catch(() => undefined);
+  }, []);
+
   const signOutUser = useCallback(async () => {
     if (auth.currentUser) {
       // Este dispositivo deja de recibir notificaciones de la pareja
@@ -132,8 +172,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       signInWithGoogle,
       signOutUser,
       enableNotifications,
+      deleteAccount,
     }),
-    [firebaseUser, userDoc, initializing, signingIn, authError, signInWithGoogle, signOutUser, enableNotifications],
+    [firebaseUser, userDoc, initializing, signingIn, authError, signInWithGoogle, signOutUser, enableNotifications, deleteAccount],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

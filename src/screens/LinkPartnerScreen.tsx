@@ -90,10 +90,10 @@ export default function LinkPartnerScreen() {
         <Input
           value={code}
           onChangeText={(t) => setCode(t.toUpperCase())}
-          placeholder="Ej. LV-7492"
+          placeholder="Ej. LV74-92AB"
           autoCapitalize="characters"
           autoCorrect={false}
-          maxLength={7}
+          maxLength={9}
           className="mt-3 text-center text-xl font-semibold tracking-[3px]"
           returnKeyType="go"
           onSubmitEditing={link}
@@ -108,7 +108,7 @@ export default function LinkPartnerScreen() {
           icon="heart"
           onPress={link}
           loading={linking}
-          disabled={normalizeInviteCode(code).length !== 6}
+          disabled={normalizeInviteCode(code).length !== 8}
           className="mt-3"
         />
       </Card>

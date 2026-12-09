@@ -9,7 +9,8 @@ import { Button, Input, Screen, SectionTitle, Txt } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { useCouple } from '../context/CoupleContext';
 import { useTheme } from '../context/ThemeContext';
-import { subscribePhotos, uploadInstantPhoto } from '../services/firebase';
+import { imageUrl } from '../config/cloudinary';
+import { deleteInstantPhoto, subscribePhotos, uploadInstantPhoto } from '../services/firebase';
 import type { InstantPhoto } from '../types';
 import { daysBetween, formatRelative, tsToDate } from '../utils/date';
 import { firstName } from '../utils/format';
@@ -37,7 +38,7 @@ function PhotoGrid({ photos, onOpen }: { photos: InstantPhoto[]; onOpen: (p: Ins
           style={{ width: THUMB, height: THUMB, marginRight: i % 3 === 2 ? 0 : 8, marginBottom: 8 }}
           className="overflow-hidden rounded-lg bg-line dark:bg-line-dark"
         >
-          <Image source={{ uri: p.imageUrl }} style={{ width: '100%', height: '100%' }} />
+          <Image source={{ uri: imageUrl(p.imageUrl, 400) }} style={{ width: '100%', height: '100%' }} />
         </Pressable>
       ))}
     </View>
@@ -61,6 +62,21 @@ export default function PhotosScreen() {
   const [uploading, setUploading] = useState(false);
   const [photos, setPhotos] = useState<InstantPhoto[]>([]);
   const [viewer, setViewer] = useState<InstantPhoto | null>(null);
+
+  const removePhoto = (photo: InstantPhoto) => {
+    if (!couple) return;
+    Alert.alert('Borrar foto', 'Se borrará para los dos. ¿Continuar?', [
+      { text: 'Cancelar', style: 'cancel' },
+      {
+        text: 'Borrar',
+        style: 'destructive',
+        onPress: () => {
+          setViewer(null);
+          deleteInstantPhoto(couple.coupleId, photo).catch((e: Error) => Alert.alert('No se pudo borrar', e.message));
+        },
+      },
+    ]);
+  };
 
   const coupleId = couple?.coupleId;
   useEffect(() => {
@@ -206,7 +222,7 @@ export default function PhotosScreen() {
             className="h-12 w-12 overflow-hidden rounded-lg border border-line bg-card dark:border-line-dark dark:bg-card-dark"
           >
             {latestFromPartner ? (
-              <Image source={{ uri: latestFromPartner.imageUrl }} style={{ width: '100%', height: '100%' }} />
+              <Image source={{ uri: imageUrl(latestFromPartner.imageUrl, 800) }} style={{ width: '100%', height: '100%' }} />
             ) : (
               <View className="flex-1 items-center justify-center">
                 <Ionicons name="images-outline" size={20} color={colors.muted} />
@@ -264,13 +280,20 @@ export default function PhotosScreen() {
                 {viewer ? formatRelative(tsToDate(viewer.createdAt)) : ''}
               </Txt>
             </View>
-            <Pressable onPress={() => setViewer(null)} hitSlop={12} accessibilityLabel="Cerrar">
-              <Ionicons name="close" size={28} color="#FFFFFF" />
-            </Pressable>
+            <View className="flex-row items-center">
+              {viewer && viewer.senderId === userDoc?.uid ? (
+                <Pressable onPress={() => removePhoto(viewer)} hitSlop={12} accessibilityLabel="Borrar foto" className="mr-5">
+                  <Ionicons name="trash-outline" size={24} color="#FFFFFF" />
+                </Pressable>
+              ) : null}
+              <Pressable onPress={() => setViewer(null)} hitSlop={12} accessibilityLabel="Cerrar">
+                <Ionicons name="close" size={28} color="#FFFFFF" />
+              </Pressable>
+            </View>
           </View>
           <View className="flex-1 justify-center">
             {viewer ? (
-              <Image source={{ uri: viewer.imageUrl }} style={{ width: SCREEN_W, height: SCREEN_W }} resizeMode="contain" />
+              <Image source={{ uri: imageUrl(viewer.imageUrl, 1200) }} style={{ width: SCREEN_W, height: SCREEN_W }} resizeMode="contain" />
             ) : null}
           </View>
           {viewer?.caption ? (
