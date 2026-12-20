@@ -7,6 +7,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   Alert,
+  Dimensions,
   FlatList,
   Keyboard,
   KeyboardAvoidingView,
@@ -420,9 +421,19 @@ function ChatView({
             : '';
 
   const [keyboardOpen, setKeyboardOpen] = useState(false);
+  // Android con edge-to-edge no redimensiona la ventana: se deja el hueco del teclado a mano
+  const [androidKeyboard, setAndroidKeyboard] = useState(0);
   useEffect(() => {
-    const a = Keyboard.addListener('keyboardDidShow', () => setKeyboardOpen(true));
-    const b = Keyboard.addListener('keyboardDidHide', () => setKeyboardOpen(false));
+    const a = Keyboard.addListener('keyboardDidShow', (e) => {
+      setKeyboardOpen(true);
+      if (Platform.OS === 'android') {
+        setAndroidKeyboard(Math.max(0, Dimensions.get('screen').height - e.endCoordinates.screenY));
+      }
+    });
+    const b = Keyboard.addListener('keyboardDidHide', () => {
+      setKeyboardOpen(false);
+      setAndroidKeyboard(0);
+    });
     return () => {
       a.remove();
       b.remove();
@@ -458,7 +469,11 @@ function ChatView({
         </Pressable>
       </View>
 
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding" keyboardVerticalOffset={0}>
+      <KeyboardAvoidingView
+        style={{ flex: 1, paddingBottom: androidKeyboard }}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        keyboardVerticalOffset={0}
+      >
         <View style={{ flex: 1 }}>
           {chat.loadingInitial ? (
             <View className="flex-1 items-center justify-center">

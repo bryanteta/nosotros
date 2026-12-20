@@ -126,9 +126,11 @@ function MessageBubbleBase(props: Props) {
           onPress={m.status === 'failed' ? () => props.onPressFailed(m) : undefined}
           accessibilityLabel={a11y}
           accessibilityHint="Mantén presionado para responder, reaccionar y más opciones"
-          style={({ pressed }) => [
-            {
-              maxWidth: '82%',
+          style={{ maxWidth: '82%' }}
+        >
+          {/* El estilo va en un View: NativeWind descarta el style-función del Pressable */}
+          <View
+            style={{
               minWidth: 64,
               backgroundColor: deleted ? 'transparent' : bubbleBg,
               borderWidth: deleted || !mine ? 1 : 0,
@@ -136,11 +138,10 @@ function MessageBubbleBase(props: Props) {
               paddingHorizontal: 12,
               paddingTop: 8,
               paddingBottom: 6,
-              opacity: pressed ? 0.85 : m.status === 'pending' || m.status === 'sending' ? 0.8 : 1,
+              opacity: m.status === 'pending' || m.status === 'sending' ? 0.8 : 1,
               ...radius,
-            },
-          ]}
-        >
+            }}
+          >
           {quoted && !deleted ? (
             <Pressable
               onPress={() => props.onPressQuote(m)}
@@ -197,6 +198,7 @@ function MessageBubbleBase(props: Props) {
           {m.status === 'failed' ? (
             <Text style={{ color: '#FFE3E5', fontSize: 11, marginTop: 2 }}>Toca para reintentar</Text>
           ) : null}
+          </View>
         </Pressable>
 
         {reactionList.length ? (
