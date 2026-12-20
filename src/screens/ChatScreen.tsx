@@ -31,6 +31,7 @@ import { MessageBubble, type QuotedMessage } from '../components/chat/MessageBub
 import { type ComposerContext, MessageInput } from '../components/chat/MessageInput';
 import { Button, Txt } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
+import { useAppLock } from '../context/AppLockContext';
 import { useCouple } from '../context/CoupleContext';
 import { useTheme } from '../context/ThemeContext';
 import { useChat } from '../hooks/useChat';
@@ -81,7 +82,9 @@ function ChatView({
 }) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
-  const focused = useIsFocused();
+  // Bloqueada, la app no cuenta como "en el chat": no marca leídos ni oculta avisos
+  const { locked } = useAppLock();
+  const focused = useIsFocused() && !locked;
   const partnerName = firstName(partner?.displayName) || 'Tu pareja';
 
   const chat = useChat({ coupleId, uid, partnerId: partner?.uid ?? null, focused });

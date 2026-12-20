@@ -83,6 +83,19 @@ Solo para cambios de JavaScript. Los cambios nativos (módulos o permisos nuevos
 - **Escribiendo… / En el chat:** canal privado `chat:<pareja>` con Broadcast y Presence. No escribe en la base de datos.
 - **Editar** (15 min) y **eliminar para ambos** solo mediante funciones del servidor que validan autor y tiempo.
 
+## Bloqueo con huella, rostro o código
+Ajustes → **Privacidad y seguridad**.
+- **Qué hace:** pide verificar que eres tú (huella digital, reconocimiento facial, Face ID, Touch ID o el PIN, patrón o contraseña del teléfono) al abrir la app y al volver de segundo plano, según el tiempo elegido: inmediatamente, 30 s, 1 min, 5 min o 15 min.
+- **Activar o desactivar** también pide verificación. Si el teléfono no tiene ningún bloqueo configurado, la opción queda deshabilitada.
+- **Es local:** la preferencia se guarda con `expo-secure-store` solo en ese teléfono (no se sincroniza ni se copia a otros dispositivos). La sesión de Supabase sigue iniciada; el bloqueo es una capa extra.
+- **Sin datos biométricos:** la app nunca recibe la huella ni el rostro; `expo-local-authentication` solo devuelve si la verificación salió bien.
+- **Arranque sin fugas:** con el bloqueo activo, la app no se monta hasta desbloquear, así que no se ve nada privado ni un instante.
+- **Mientras está bloqueada:** el botón atrás no cierra el bloqueo; tocar una notificación abre su pantalla solo después de desbloquear; el chat no marca mensajes como leídos. La alarma de "Estoy afuera" sigue sonando, pero su ventana aparece al desbloquear.
+- **Sin bucles:** las idas y vueltas de AppState que provoca el propio diálogo del sistema se ignoran, y el diálogo se abre solo una vez por bloqueo. Si se cancela, se reintenta con el botón **Desbloquear**.
+- **Si falla la huella o el rostro,** el mismo diálogo del sistema ofrece el PIN, patrón o código del teléfono.
+- Con "Inmediatamente", salir a la cámara, la galería o un permiso del sistema también cuenta como salir de la app y pedirá desbloquear al volver.
+- **Requiere el APK 1.1.0 o posterior** (módulos nativos nuevos). La versión de la app pasó a 1.1.0, así que las actualizaciones por aire de ahora en adelante solo llegan a ese APK; el APK 1.0.0 deja de recibirlas.
+
 ## Documentos
 - [CHANGELOG.md](CHANGELOG.md): qué cambió.
 - [ROADMAP.md](ROADMAP.md): qué falta, por fases.

@@ -7,6 +7,7 @@ import {
 } from "@expo-google-fonts/fraunces";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { ThemeProvider } from "./src/context/ThemeContext";
+import { AppLockProvider } from "./src/context/AppLockContext";
 import { AuthProvider } from "./src/context/AuthContext";
 import { CoupleProvider } from "./src/context/CoupleContext";
 import { ChatUnreadProvider } from "./src/hooks/useChatUnread";
@@ -26,16 +27,18 @@ export default function App() {
     <ErrorBoundary>
       <SafeAreaProvider>
         <ThemeProvider>
-          <AuthProvider>
-            <CoupleProvider>
-              <ChatUnreadProvider>
-                <RootNavigator />
-                <PokeToast />
-                <ActivityToast />
-                <OutsideAlert />
-              </ChatUnreadProvider>
-            </CoupleProvider>
-          </AuthProvider>
+          <AppLockProvider>
+            <AuthProvider>
+              <CoupleProvider>
+                <ChatUnreadProvider>
+                  <RootNavigator />
+                  <PokeToast />
+                  <ActivityToast />
+                  <OutsideAlert />
+                </ChatUnreadProvider>
+              </CoupleProvider>
+            </AuthProvider>
+          </AppLockProvider>
         </ThemeProvider>
       </SafeAreaProvider>
     </ErrorBoundary>

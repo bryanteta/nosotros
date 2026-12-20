@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Modal, Platform, Pressable, Text, Vibration, View } from 'react-native';
 import { startAlarm, stopAlarm } from '../../modules/nosotros-alarm';
+import { useAppLock } from '../context/AppLockContext';
 import { useCouple } from '../context/CoupleContext';
 import { firstName } from '../utils/format';
 
@@ -9,6 +10,8 @@ export function OutsideAlert() {
   const { incomingOutside, partner, answerOutside, dismissOutside } = useCouple();
   const [sending, setSending] = useState(false);
   const visible = !!incomingOutside;
+  // Con la app bloqueada la alarma suena igual, pero la ventana espera al desbloqueo
+  const { locked } = useAppLock();
 
   // Suena como despertador mientras la ventana está abierta (si el APK lo permite;
   // si no, al menos vibra en bucle)
@@ -35,7 +38,7 @@ export function OutsideAlert() {
   };
 
   return (
-    <Modal visible={visible} animationType="fade" transparent statusBarTranslucent onRequestClose={dismissOutside}>
+    <Modal visible={visible && !locked} animationType="fade" transparent statusBarTranslucent onRequestClose={dismissOutside}>
       <View className="flex-1 items-center justify-center bg-coral px-8">
         <Text style={{ fontSize: 96 }}>🚪</Text>
         <Text className="mt-4 text-center font-display text-[34px] leading-[40px] text-white">{name} está afuera</Text>

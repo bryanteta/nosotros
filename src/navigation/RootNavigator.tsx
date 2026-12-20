@@ -12,6 +12,7 @@ import React, { useEffect, useMemo, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useCouple } from '../context/CoupleContext';
 import { useTheme } from '../context/ThemeContext';
+import { isAppLocked, onAppUnlocked } from '../services/appLock';
 import LinkPartnerScreen from '../screens/LinkPartnerScreen';
 import LoginScreen from '../screens/LoginScreen';
 import ChatScreen from '../screens/ChatScreen';
@@ -76,7 +77,8 @@ export default function RootNavigator() {
 
   const openPending = () => {
     const tab = pendingTab.current;
-    if (!tab || stageRef.current !== 'main' || !navigationRef.isReady()) return;
+    // Con la app bloqueada no se abre nada: se espera al desbloqueo
+    if (!tab || stageRef.current !== 'main' || !navigationRef.isReady() || isAppLocked()) return;
     pendingTab.current = null;
     if (tab === 'Chat') navigationRef.navigate('Chat');
     else navigationRef.navigate('Main', { screen: tab });
@@ -90,7 +92,11 @@ export default function RootNavigator() {
     };
     const sub = Notifications.addNotificationResponseReceivedListener(handle);
     Notifications.getLastNotificationResponseAsync().then(handle).catch(() => undefined);
-    return () => sub.remove();
+    const off = onAppUnlocked(() => setTimeout(openPending, 300));
+    return () => {
+      sub.remove();
+      off();
+    };
   }, []);
 
   useEffect(() => {

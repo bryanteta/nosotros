@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import React, { useState } from 'react';
 import { Alert, Image, Pressable, View } from 'react-native';
+import { PrivacySecurityCard } from '../components/PrivacySecurityCard';
 import { AvatarFace } from '../components/Avatar';
 import { AvatarPicker } from '../components/AvatarPicker';
 import { BottomSheet } from '../components/BottomSheet';
@@ -212,6 +213,8 @@ export default function SettingsScreen() {
           <Ionicons name="chevron-forward" size={20} color={colors.muted} />
         </Pressable>
       </Card>
+
+      <PrivacySecurityCard />
 
       {cloudinaryEnabled() ? (
         <Card className="mt-4">

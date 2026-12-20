@@ -3,6 +3,7 @@
 ## [Sin publicar] — 2026-12-20
 
 ### Añadido
+- **Bloqueo con huella, rostro o código del teléfono** (Ajustes → Privacidad y seguridad), con tiempo de bloqueo configurable y pantalla de bloqueo propia. Requiere APK nuevo (versión 1.1.0).
 - **Chat privado de pareja** (fases 2 y parte de la 3):
   - **Mensajes de texto:**
     - Envío optimista con id de cliente y sin duplicados.

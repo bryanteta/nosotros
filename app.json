@@ -3,7 +3,7 @@
     "name": "Nosotros",
     "slug": "nosotros",
     "scheme": "nosotros",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
@@ -15,7 +15,8 @@
         "NSCameraUsageDescription": "Nosotros usa la cámara para enviar fotos instantáneas a tu pareja.",
         "UIBackgroundModes": [
           "remote-notification"
-        ]
+        ],
+        "NSFaceIDUsageDescription": "Nosotros usa Face ID para proteger tus momentos con el bloqueo de la app."
       }
     },
     "android": {
@@ -24,7 +25,9 @@
         "CAMERA",
         "VIBRATE",
         "POST_NOTIFICATIONS",
-        "android.permission.CAMERA"
+        "android.permission.CAMERA",
+        "android.permission.USE_BIOMETRIC",
+        "android.permission.USE_FINGERPRINT"
       ],
       "edgeToEdgeEnabled": true,
       "adaptiveIcon": {
@@ -71,7 +74,14 @@
           "savePhotosPermission": "Nosotros guarda en tu galería las fotos que elijas.",
           "isAccessMediaLocationEnabled": false
         }
-      ]
+      ],
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Nosotros usa Face ID para proteger tus momentos con el bloqueo de la app."
+        }
+      ],
+      "expo-secure-store"
     ],
     "extra": {
       "eas": {
