@@ -94,7 +94,28 @@ Ajustes → **Privacidad y seguridad**.
 - **Sin bucles:** las idas y vueltas de AppState que provoca el propio diálogo del sistema se ignoran, y el diálogo se abre solo una vez por bloqueo. Si se cancela, se reintenta con el botón **Desbloquear**.
 - **Si falla la huella o el rostro,** el mismo diálogo del sistema ofrece el PIN, patrón o código del teléfono.
 - Con "Inmediatamente", salir a la cámara, la galería o un permiso del sistema también cuenta como salir de la app y pedirá desbloquear al volver.
-- **Requiere el APK 1.1.0 o posterior** (módulos nativos nuevos). La versión de la app pasó a 1.1.0, así que las actualizaciones por aire de ahora en adelante solo llegan a ese APK; el APK 1.0.0 deja de recibirlas.
+- Requiere el APK 1.1.0 o posterior.
+
+## Privacidad visual
+También en Ajustes → **Privacidad y seguridad**. Todo menos las notificaciones se guarda solo en el teléfono.
+
+- **Ocultar en apps recientes** (activado por defecto):
+  - Android 13 o posterior: `setRecentsScreenshotEnabled(false)` (módulo propio `modules/nosotros-privacy`); las capturas siguen permitidas.
+  - Android 12 o anterior: no existe esa API, así que al salir de la app se pone `FLAG_SECURE` y se quita al volver. La miniatura queda en blanco.
+  - iOS: pantalla con el logo al quedar inactiva, más el desenfoque del sistema de `expo-screen-capture`.
+- **Capturas y grabaciones** (`expo-screen-capture`): permitir, bloquear en el chat, en fotografías o en toda la app.
+  - Android: `FLAG_SECURE`; las capturas y grabaciones salen en negro. Las ventanas emergentes (`Modal`) abiertas en esas pantallas heredan la protección.
+  - iOS: la librería oculta el contenido en capturas (iOS 13+) y grabaciones (iOS 11+). No se ha probado en un iPhone.
+  - Nada impide fotografiar la pantalla con otro dispositivo.
+- **Contenido de las notificaciones**: remitente y contenido, solo el remitente, o solo "Tienes una nueva notificación".
+  - Se guarda en el perfil de quien recibe (`profiles.notification_privacy`, migración `supabase/migrations/20261221_001_notification_privacy.sql`).
+  - Chat: lo aplica el servidor (`chat_notify`).
+  - Ánimo, fotos, toques, "Estoy afuera" y demás: se envían desde la app de la pareja, que aplica la preferencia (versión 1.2.0 o posterior; una versión anterior la ignora).
+  - Recordatorios del calendario: se programan en el propio teléfono y también la respetan.
+  - Al activar el bloqueo, si la persona nunca eligió, se pone "Tienes una nueva notificación".
+- **Teclado, ventanas y transiciones**: al bloquear o salir de la app se cierra el teclado; el bloqueo se abre sin animación y encima de cualquier ventana emergente; la alerta de "Estoy afuera" espera al desbloqueo. Los diálogos nativos del sistema (`Alert`) no se pueden cerrar desde la app.
+- **Notificación con la app bloqueada**: primero se pide la huella o el código y después se abre su pantalla.
+- Requiere el **APK 1.2.0** (módulos nativos nuevos). Las actualizaciones por aire de ahora en adelante solo llegan a ese APK.
 
 ## Documentos
 - [CHANGELOG.md](CHANGELOG.md): qué cambió.

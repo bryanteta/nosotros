@@ -1,6 +1,7 @@
 import * as Notifications from 'expo-notifications';
 import { CATEGORIES } from '../constants/categories';
 import type { CalendarEvent } from '../types';
+import { GENERIC_BODY, GENERIC_TITLE, type NotificationPrivacy } from './notificationPrivacy';
 
 const KIND = 'event_reminder';
 
@@ -19,7 +20,9 @@ let running: Promise<void> = Promise.resolve();
  * así editar o borrar un evento (desde cualquiera de los dos teléfonos) se
  * refleja solo. No necesita servidor.
  */
-export function syncReminders(events: CalendarEvent[]): Promise<void> {
+export function syncReminders(events: CalendarEvent[], privacy?: NotificationPrivacy | null): Promise<void> {
+  // Con privacidad "solo remitente" o "genérica" el aviso no dice de qué evento se trata
+  const discreet = privacy === 'sender' || privacy === 'generic';
   running = running
     .catch(() => undefined)
     .then(async () => {
@@ -37,8 +40,8 @@ export function syncReminders(events: CalendarEvent[]): Promise<void> {
         const cat = CATEGORIES[e.category];
         await Notifications.scheduleNotificationAsync({
           content: {
-            title: `📅 Hoy: ${e.title}`,
-            body: e.notes || `${cat?.shortLabel ?? 'Plan'} · un plan de los dos 💕`,
+            title: discreet ? GENERIC_TITLE : `📅 Hoy: ${e.title}`,
+            body: discreet ? GENERIC_BODY : e.notes || `${cat?.shortLabel ?? 'Plan'} · un plan de los dos 💕`,
             data: { kind: KIND, eventId: e.id },
             sound: 'default',
           },

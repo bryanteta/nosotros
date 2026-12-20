@@ -128,3 +128,39 @@ export function authErrorMessage(error: string | undefined): string | null {
       return 'No se pudo verificar que eres tú. Inténtalo de nuevo.';
   }
 }
+
+// ─── Privacidad visual (por dispositivo) ────────────────────────────────────
+
+/** Dónde se protegen las capturas y grabaciones de pantalla */
+export type CaptureProtection = 'allow' | 'chat' | 'photos' | 'all';
+
+export interface PrivacySettings {
+  /** Tapar el contenido en la vista de apps recientes */
+  hideInRecents: boolean;
+  capture: CaptureProtection;
+}
+
+export const DEFAULT_PRIVACY_SETTINGS: PrivacySettings = { hideInRecents: true, capture: 'allow' };
+
+export const CAPTURE_OPTIONS: { value: CaptureProtection; label: string }[] = [
+  { value: 'allow', label: 'Permitir capturas' },
+  { value: 'chat', label: 'Bloquear capturas en el chat' },
+  { value: 'photos', label: 'Bloquear capturas en fotografías' },
+  { value: 'all', label: 'Bloquear capturas en toda la aplicación' },
+];
+
+export function parsePrivacySettings(raw: string | null | undefined): PrivacySettings {
+  if (!raw) return DEFAULT_PRIVACY_SETTINGS;
+  try {
+    const v = JSON.parse(raw) as Partial<PrivacySettings>;
+    const capture = CAPTURE_OPTIONS.some((o) => o.value === v.capture) ? (v.capture as CaptureProtection) : 'allow';
+    return { hideInRecents: v.hideInRecents !== false, capture };
+  } catch {
+    return DEFAULT_PRIVACY_SETTINGS;
+  }
+}
+
+/** ¿Hay que bloquear capturas en esta parte de la app? */
+export function captureBlockedIn(capture: CaptureProtection, area: 'chat' | 'photos'): boolean {
+  return capture === 'all' || capture === area;
+}

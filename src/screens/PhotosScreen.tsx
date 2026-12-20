@@ -24,6 +24,7 @@ import type { InstantPhoto } from '../types';
 import { daysBetween, formatRelative, tsToDate } from '../utils/date';
 import { firstName } from '../utils/format';
 import { success, tapLight, tapMedium } from '../utils/haptics';
+import { useCaptureGuard } from '../hooks/useCaptureGuard';
 
 const SCREEN_W = Dimensions.get('window').width;
 const VIEWFINDER = SCREEN_W - 40;
@@ -104,6 +105,7 @@ function ReactionBar({ photo, myUid, onPick }: { photo: InstantPhoto; myUid?: st
 }
 
 export default function PhotosScreen() {
+  useCaptureGuard('photos');
   const { userDoc } = useAuth();
   const { couple, partner, unreadPhotos, markPhotosSeen } = useCouple();
   const { colors } = useTheme();

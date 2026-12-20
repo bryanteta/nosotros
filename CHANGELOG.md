@@ -3,6 +3,7 @@
 ## [Sin publicar] — 2026-12-20
 
 ### Añadido
+- **Privacidad visual** (Ajustes → Privacidad y seguridad): ocultar el contenido en apps recientes, bloquear capturas y grabaciones (chat, fotografías o toda la app) y elegir qué muestran las notificaciones (también en el servidor). Requiere APK nuevo (versión 1.2.0) y la migración `20261221_001_notification_privacy.sql`.
 - **Bloqueo con huella, rostro o código del teléfono** (Ajustes → Privacidad y seguridad), con tiempo de bloqueo configurable y pantalla de bloqueo propia. Requiere APK nuevo (versión 1.1.0).
 - **Chat privado de pareja** (fases 2 y parte de la 3):
   - **Mensajes de texto:**

@@ -1,18 +1,37 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import React, { useCallback, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, Switch, View } from 'react-native';
+import { ActivityIndicator, Alert, Platform, Pressable, Switch, View } from 'react-native';
 import { useAppLock } from '../context/AppLockContext';
+import { useAuth } from '../context/AuthContext';
+import { updateNotificationPrivacy } from '../services/db';
+import { NOTIFICATION_PRIVACY_OPTIONS, effectivePrivacy, type NotificationPrivacy } from '../services/notificationPrivacy';
 import { useTheme } from '../context/ThemeContext';
-import { LOCK_TIMEOUT_OPTIONS } from '../services/appLockLogic';
+import { CAPTURE_OPTIONS, LOCK_TIMEOUT_OPTIONS } from '../services/appLockLogic';
 import { success, tapLight } from '../utils/haptics';
 import { Card, Divider, Txt } from './ui';
 
 /** Ajustes → Privacidad y seguridad: bloqueo con huella, rostro o código del teléfono */
 export function PrivacySecurityCard() {
   const { colors } = useTheme();
-  const { settings, capability, refreshCapability, setEnabled, setTimeoutSeconds } = useAppLock();
+  const { settings, capability, refreshCapability, setEnabled, setTimeoutSeconds, privacy, setPrivacy } = useAppLock();
+  const { userDoc } = useAuth();
   const [working, setWorking] = useState(false);
+  const [savingNotif, setSavingNotif] = useState(false);
+  const notifLevel = effectivePrivacy(userDoc?.notificationPrivacy, settings.enabled);
+
+  const saveNotif = async (level: NotificationPrivacy, silent = false) => {
+    if (!userDoc) return;
+    setSavingNotif(true);
+    try {
+      await updateNotificationPrivacy(userDoc.uid, level);
+      if (!silent) tapLight();
+    } catch (e) {
+      if (!silent) Alert.alert('No se pudo guardar', (e as Error).message);
+    } finally {
+      setSavingNotif(false);
+    }
+  };
 
   // Si la persona agrega una huella en el teléfono y vuelve, se ve al instante
   useFocusEffect(
@@ -25,7 +44,11 @@ export function PrivacySecurityCard() {
     if (working) return;
     setWorking(true);
     try {
-      if (await setEnabled(next)) success();
+      if (await setEnabled(next)) {
+        success();
+        // Con el bloqueo activo, por defecto las notificaciones son discretas
+        if (next && !userDoc?.notificationPrivacy) void saveNotif('generic', true);
+      }
     } catch (e) {
       Alert.alert('No se pudo guardar', (e as Error).message);
     } finally {
@@ -105,8 +128,92 @@ export function PrivacySecurityCard() {
         </View>
       ) : null}
 
+      <Divider className="my-4" />
+
+      {/* Apps recientes */}
+      <View className="flex-row items-center">
+        <Ionicons name="albums-outline" size={24} color={colors.teal} />
+        <View className="ml-3 flex-1">
+          <Txt className="font-semibold">Ocultar en apps recientes</Txt>
+          <Txt variant="caption" tone="muted">
+            Al minimizar Nosotros, la vista de apps recientes no muestra conversaciones ni fotos.
+          </Txt>
+        </View>
+        <Switch
+          value={privacy.hideInRecents}
+          onValueChange={(v) => {
+            tapLight();
+            setPrivacy({ hideInRecents: v }).catch((e: Error) => Alert.alert('No se pudo guardar', e.message));
+          }}
+          trackColor={{ true: colors.teal, false: colors.line }}
+          thumbColor="#FFFFFF"
+          accessibilityLabel="Ocultar en apps recientes"
+        />
+      </View>
+
+      {/* Capturas de pantalla */}
+      <Txt className="mb-1 mt-5 font-semibold">Capturas y grabaciones de pantalla</Txt>
+      {CAPTURE_OPTIONS.map((o) => {
+        const active = privacy.capture === o.value;
+        return (
+          <Pressable
+            key={o.value}
+            onPress={() => {
+              if (active) return;
+              tapLight();
+              setPrivacy({ capture: o.value }).catch((e: Error) => Alert.alert('No se pudo guardar', e.message));
+            }}
+            accessibilityRole="radio"
+            accessibilityState={{ selected: active }}
+            className="flex-row items-center py-2.5"
+          >
+            <Ionicons name={active ? 'radio-button-on' : 'radio-button-off'} size={20} color={active ? colors.teal : colors.muted} />
+            <Txt className="ml-3">{o.label}</Txt>
+          </Pressable>
+        );
+      })}
+      <Txt variant="caption" tone="muted" className="mt-1">
+        {Platform.OS === 'android'
+          ? 'En Android, las capturas y grabaciones de las pantallas protegidas salen en negro. '
+          : 'En iPhone, las pantallas protegidas se ocultan en capturas y grabaciones (iOS 13 o posterior). '}
+        Nada impide fotografiar la pantalla con otro dispositivo.
+      </Txt>
+
+      {/* Notificaciones */}
+      <View className="mb-1 mt-5 flex-row items-center">
+        <Txt className="flex-1 font-semibold">Contenido de las notificaciones</Txt>
+        {savingNotif ? <ActivityIndicator color={colors.teal} /> : null}
+      </View>
+      {NOTIFICATION_PRIVACY_OPTIONS.map((o) => {
+        const active = notifLevel === o.value;
+        return (
+          <Pressable
+            key={o.value}
+            disabled={savingNotif}
+            onPress={() => {
+              if (!active || !userDoc?.notificationPrivacy) void saveNotif(o.value);
+            }}
+            accessibilityRole="radio"
+            accessibilityState={{ selected: active }}
+            className="flex-row items-center py-2.5"
+          >
+            <Ionicons name={active ? 'radio-button-on' : 'radio-button-off'} size={20} color={active ? colors.teal : colors.muted} />
+            <View className="ml-3 flex-1">
+              <Txt>{o.label}</Txt>
+              <Txt variant="caption" tone="muted">
+                {o.example}
+              </Txt>
+            </View>
+          </Pressable>
+        );
+      })}
+      <Txt variant="caption" tone="muted" className="mt-1">
+        Se aplica a lo que te llega a ti en todos tus teléfonos. Los avisos del chat los arma el servidor; los demás, la
+        app de tu pareja, que necesita la versión 1.2.0 o posterior.
+      </Txt>
+
       <Txt variant="caption" tone="muted" className="mt-3">
-        Se guarda solo en este teléfono. Nosotros no recibe ni guarda tu huella ni tu rostro: los verifica tu
+        El bloqueo, las capturas y las apps recientes se guardan solo en este teléfono. Nosotros no recibe ni guarda tu huella ni tu rostro: los verifica tu
         teléfono.
       </Txt>
     </Card>

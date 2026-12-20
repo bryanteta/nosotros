@@ -14,6 +14,7 @@ import type {
   UserDoc,
 } from '../types';
 import { firstName } from '../utils/format';
+import { parseNotificationPrivacy, redactNotification } from './notificationPrivacy';
 import { ts } from '../utils/ts';
 import { CATEGORY_OUTSIDE, type PushResult, sendDataPush, sendPushNotification } from './notifications';
 import { supabase } from './supabase';
@@ -30,6 +31,15 @@ function check<T>(res: { data: T; error: { message: string } | null }): T {
   return res.data;
 }
 
+/** Aplica la privacidad de notificaciones que eligió quien recibe */
+function withPrivacy<T extends { title: string; body: string }>(
+  receiver: UserDoc | null | undefined,
+  sender: UserDoc,
+  payload: T,
+): T {
+  return { ...payload, ...redactNotification(payload, receiver?.notificationPrivacy, firstName(sender.displayName)) };
+}
+
 // ─── Filas → tipos de la app ────────────────────────────────────────────────
 
 const toUser = (r: Row): UserDoc => ({
@@ -43,6 +53,7 @@ const toUser = (r: Row): UserDoc => ({
   moodText: r.mood_text,
   moodUpdatedAt: ts(r.mood_updated_at),
   pushToken: r.push_token,
+  notificationPrivacy: parseNotificationPrivacy(r.notification_privacy),
   // null = nunca lo ha marcado (la app lo inicializa); se expone como undefined
   seenPokesAt: r.seen_pokes_at ? ts(r.seen_pokes_at) : undefined,
   seenPhotosAt: r.seen_photos_at ? ts(r.seen_photos_at) : undefined,
@@ -196,6 +207,15 @@ export async function updateAvatar(uid: string, avatarId: string): Promise<void>
   check(await supabase.from('profiles').update({ avatar_id: avatarId }).eq('id', uid));
 }
 
+/** Qué muestran las notificaciones que recibe esta persona (lo respetan el servidor y la app de su pareja) */
+export async function updateNotificationPrivacy(uid: string, level: 'full' | 'sender' | 'generic'): Promise<void> {
+  const res = await supabase.from('profiles').update({ notification_privacy: level }).eq('id', uid);
+  if (res.error && /notification_privacy/.test(res.error.message)) {
+    throw new Error('El servidor todavía no tiene esta opción. Falta aplicar la actualización de la base de datos.');
+  }
+  check(res);
+}
+
 // ─── Pareja y vinculación ───────────────────────────────────────────────────
 
 export function subscribeCouple(
@@ -269,11 +289,11 @@ export async function updateMood(params: {
   // Si no cambió nada, no molestamos a la pareja con otro aviso
   if (unchanged) return;
   const def = getMood(mood);
-  void sendPushNotification(partner?.pushToken, {
+  void sendPushNotification(partner?.pushToken, withPrivacy(partner, user, {
     title: `${def.emoji} ${firstName(user.displayName)} ${def.phrase}`,
     body: text ? `“${text}”` : 'Toca para mandarle algo bonito 💌',
     data: { kind: 'mood' },
-  });
+  }));
 }
 
 export function subscribeMoodHistorySince(
@@ -419,11 +439,11 @@ export async function uploadInstantPhoto(params: {
   check(res);
 
   // El aviso a la pareja no debe dejar la pantalla esperando
-  void sendPushNotification(partner?.pushToken, {
+  void sendPushNotification(partner?.pushToken, withPrivacy(partner, sender, {
     title: `📸 ${firstName(sender.displayName)} te mandó una foto`,
     body: caption ? `“${caption}”` : 'Toca para verla',
     data: { kind: 'photo' },
-  });
+  }));
 }
 
 export async function deleteInstantPhoto(coupleId: string, photo: InstantPhoto): Promise<void> {
@@ -508,11 +528,11 @@ export async function togglePhotoReaction(params: {
   check(await supabase.rpc('toggle_reaction', { photo_id: photo.id, emoji }));
 
   if (!removing && photo.senderId !== user.uid) {
-    void sendPushNotification(partner?.pushToken, {
+    void sendPushNotification(partner?.pushToken, withPrivacy(partner, user, {
       title: `${emoji} ${firstName(user.displayName)} reaccionó a tu foto`,
       body: photo.caption ? `“${photo.caption}”` : 'Toca para verla',
       data: { kind: 'photo', action: 'reaction' },
-    });
+    }));
   }
 }
 
@@ -534,21 +554,21 @@ export async function sendPoke(params: {
   );
   const name = firstName(sender.displayName);
   if (message === OUTSIDE_ACK_MESSAGE) {
-    void sendPushNotification(receiver.pushToken, {
+    void sendPushNotification(receiver.pushToken, withPrivacy(receiver, sender, {
       title: `🏃 ${name} ya va a abrirte`,
       body: 'Vio tu aviso de que estás afuera 💕',
       data: { kind: 'poke', type },
       channel: 'buzz',
-    });
+    }));
     return;
   }
   const arrived = message === ARRIVED_MESSAGE;
-  void sendPushNotification(receiver.pushToken, {
+  void sendPushNotification(receiver.pushToken, withPrivacy(receiver, sender, {
     title: arrived ? `🏠 ${name} llegó a casa` : type === 'buzz' ? `⚡ ${name} te mandó un zumbido` : `💌 ${name} te mandó un toque`,
     body: arrived ? '¡Ya está en casa, sana y salva! 💕' : message,
     data: { kind: 'poke', type },
     channel: arrived ? 'arrived' : type === 'buzz' ? 'buzz' : 'default',
-  });
+  }));
 }
 
 /** "Llegué a casa": toque con vibración larga e intensa en el teléfono de la pareja. */
@@ -562,11 +582,12 @@ async function outsidePush(sender: UserDoc, receiver: UserDoc, attempt: number):
   const title = attempt > 1 ? `🚪 ${name} sigue afuera esperando (${attempt}/${OUTSIDE_MAX_ATTEMPTS})` : `🚪 ${name} está afuera`;
   const body = 'Te está esperando en la puerta. Abre la app y toca "¡Ya voy!" 🏃';
   // 1. Despierta su app para que suene como despertador (aunque esté en silencio)
-  const wake = await sendDataPush(receiver.pushToken, { kind: 'outside', attempt, title, body });
+  const shown = redactNotification({ title, body }, receiver.notificationPrivacy, name);
+  const wake = await sendDataPush(receiver.pushToken, { kind: 'outside', attempt, title: shown.title, body: shown.body });
   // 2. Notificación normal, por si su app es una versión sin la alarma nativa
   const visible = await sendPushNotification(receiver.pushToken, {
-    title,
-    body,
+    title: shown.title,
+    body: shown.body,
     data: { kind: 'outside', attempt },
     channel: 'outside',
     categoryId: CATEGORY_OUTSIDE,
@@ -639,11 +660,11 @@ export function notifyPartner(params: {
   body: string;
 }): Promise<PushResult> {
   const { sender, partner, kind, emoji, title, body } = params;
-  return sendPushNotification(partner?.pushToken, {
+  return sendPushNotification(partner?.pushToken, withPrivacy(partner, sender, {
     title: `${emoji} ${firstName(sender.displayName)} ${title}`,
     body,
     data: { kind },
-  });
+  }));
 }
 
 /** Avisa de las fotos/eventos nuevos (no los que ya estaban al abrir la app). */

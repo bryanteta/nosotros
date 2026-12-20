@@ -28,6 +28,8 @@ export interface UserDoc {
   moodText: string;
   moodUpdatedAt: Timestamp | null;
   pushToken: string;
+  /** Qué muestran sus notificaciones (null = nunca lo eligió) */
+  notificationPrivacy?: 'full' | 'sender' | 'generic' | null;
   /** Última vez que abrió la pestaña de Toques / Fotos (para los no leídos) */
   seenPokesAt?: Timestamp | null;
   seenPhotosAt?: Timestamp | null;

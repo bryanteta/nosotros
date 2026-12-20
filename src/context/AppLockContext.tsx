@@ -1,20 +1,27 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, AppState, type AppStateStatus, Modal, View } from 'react-native';
+import * as ScreenCapture from 'expo-screen-capture';
+import { Alert, AppState, type AppStateStatus, Keyboard, Modal, Platform, View } from 'react-native';
+import { setRecentsProtection } from '../../modules/nosotros-privacy';
 import { LockScreen } from '../components/LockScreen';
+import { PrivacyCover } from '../components/PrivacyCover';
 import {
   authenticate,
   getLockCapability,
   loadLockSettings,
+  loadPrivacySettings,
   saveLockSettings,
+  savePrivacySettings,
   setAppLockedFlag,
 } from '../services/appLock';
 import {
   DEFAULT_LOCK_SETTINGS,
+  DEFAULT_PRIVACY_SETTINGS,
   authErrorMessage,
   shouldLockOnResume,
   type LockCapability,
   type LockSettings,
   type LockTimeout,
+  type PrivacySettings,
 } from '../services/appLockLogic';
 import { useTheme } from './ThemeContext';
 
@@ -28,6 +35,9 @@ interface AppLockValue {
   /** Activa o desactiva el bloqueo; antes pide verificar que es la persona. Devuelve si se aplicó. */
   setEnabled: (enabled: boolean) => Promise<boolean>;
   setTimeoutSeconds: (timeout: LockTimeout) => Promise<void>;
+  /** Privacidad visual de este teléfono: apps recientes y capturas */
+  privacy: PrivacySettings;
+  setPrivacy: (patch: Partial<PrivacySettings>) => Promise<void>;
 }
 
 const AppLockContext = createContext<AppLockValue | null>(null);
@@ -46,6 +56,9 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   // Cada vez que cambia, la pantalla de bloqueo abre sola el diálogo (una vez, sin bucles)
   const [promptNonce, setPromptNonce] = useState(0);
+  const [privacy, setPrivacyState] = useState<PrivacySettings>(DEFAULT_PRIVACY_SETTINGS);
+  // iOS: la app dejó de estar activa (selector de apps, Centro de control…)
+  const [inactive, setInactive] = useState(false);
 
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
@@ -62,6 +75,8 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const lock = useCallback(() => {
+    // El teclado es otra ventana: se cierra para que no quede encima del bloqueo
+    Keyboard.dismiss();
     setAppLockedFlag(true);
     setError(null);
     setPhase('locked');
@@ -93,8 +108,13 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let alive = true;
     (async () => {
-      const [s, c] = await Promise.all([loadLockSettings(), getLockCapability().catch(() => null)]);
+      const [s, c, pv] = await Promise.all([
+        loadLockSettings(),
+        getLockCapability().catch(() => null),
+        loadPrivacySettings(),
+      ]);
       if (!alive) return;
+      setPrivacyState(pv);
       setCapability(c);
       if (s.enabled && c && !c.available) {
         // Quitar el código del teléfono exige saberlo: sin ningún método no hay cómo verificar,
@@ -123,6 +143,8 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
     const sub = AppState.addEventListener('change', (next: AppStateStatus) => {
       // El propio diálogo de huella/código mueve el AppState: no cuenta
       if (authBusy.current || Date.now() < ignoreUntil.current) return;
+      setInactive(next !== 'active');
+      if (next === 'background') Keyboard.dismiss();
       const s = settingsRef.current;
       if (next === 'background') {
         backgroundAt.current = Date.now();
@@ -185,9 +207,48 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
     setSettings(next);
   }, []);
 
+  const privacyRef = useRef(privacy);
+  privacyRef.current = privacy;
+  const setPrivacy = useCallback(async (patch: Partial<PrivacySettings>) => {
+    const next = { ...privacyRef.current, ...patch };
+    privacyRef.current = next;
+    setPrivacyState(next);
+    await savePrivacySettings(next);
+  }, []);
+
+  // Apps recientes. Android: módulo propio (sin bloquear capturas en Android 13+).
+  // iOS: desenfoque del sistema además de la pantalla con el logo.
+  useEffect(() => {
+    setRecentsProtection(privacy.hideInRecents);
+    if (Platform.OS === 'ios') {
+      (privacy.hideInRecents
+        ? ScreenCapture.enableAppSwitcherProtectionAsync(0.9)
+        : ScreenCapture.disableAppSwitcherProtectionAsync()
+      ).catch(() => undefined);
+    }
+  }, [privacy.hideInRecents]);
+
+  // Capturas en toda la app (chat y fotos se protegen en su propia pantalla)
+  useEffect(() => {
+    if (privacy.capture !== 'all') return undefined;
+    ScreenCapture.preventScreenCaptureAsync('nosotros-all').catch(() => undefined);
+    return () => {
+      ScreenCapture.allowScreenCaptureAsync('nosotros-all').catch(() => undefined);
+    };
+  }, [privacy.capture]);
+
   const value = useMemo<AppLockValue>(
-    () => ({ settings, locked: phase !== 'unlocked', capability, refreshCapability, setEnabled, setTimeoutSeconds }),
-    [settings, phase, capability, refreshCapability, setEnabled, setTimeoutSeconds],
+    () => ({
+      settings,
+      locked: phase !== 'unlocked',
+      capability,
+      refreshCapability,
+      setEnabled,
+      setTimeoutSeconds,
+      privacy,
+      setPrivacy,
+    }),
+    [settings, phase, capability, refreshCapability, setEnabled, setTimeoutSeconds, privacy, setPrivacy],
   );
 
   const lockScreen = (
@@ -212,6 +273,8 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
           {lockScreen}
         </Modal>
       ) : null}
+      {/* iOS toma la miniatura del selector de apps al quedar inactiva: se tapa con el logo */}
+      {Platform.OS === 'ios' && privacy.hideInRecents && inactive && phase === 'unlocked' ? <PrivacyCover /> : null}
     </AppLockContext.Provider>
   );
 }

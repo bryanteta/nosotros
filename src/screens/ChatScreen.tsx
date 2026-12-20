@@ -43,6 +43,7 @@ import { loadDraft, saveDraft } from '../services/chatStorage';
 import type { ChatMessage } from '../types/chat';
 import { firstName } from '../utils/format';
 import { success, tapLight } from '../utils/haptics';
+import { useCaptureGuard } from '../hooks/useCaptureGuard';
 
 const TYPING_IDLE_MS = 3_000;
 const TYPING_THROTTLE_MS = 2_500;
@@ -85,6 +86,7 @@ function ChatView({
   // Bloqueada, la app no cuenta como "en el chat": no marca leídos ni oculta avisos
   const { locked } = useAppLock();
   const focused = useIsFocused() && !locked;
+  useCaptureGuard('chat');
   const partnerName = firstName(partner?.displayName) || 'Tu pareja';
 
   const chat = useChat({ coupleId, uid, partnerId: partner?.uid ?? null, focused });

@@ -267,6 +267,18 @@ export function CoupleProvider({ children }: { children: React.ReactNode }) {
   const dismissActivity = useCallback(() => setActivity(null), []);
 
   // 6. Fotos recientes (para los no leídos) y próximos eventos (recordatorios + cuenta atrás)
+  // Los recordatorios locales respetan la privacidad de notificaciones elegida
+  const notificationPrivacy = userDoc?.notificationPrivacy ?? null;
+  const reminderPrivacy = useRef(notificationPrivacy);
+  reminderPrivacy.current = notificationPrivacy;
+  const upcomingRef = useRef<typeof upcomingEvents | null>(null);
+  upcomingRef.current = upcomingEvents;
+  useEffect(() => {
+    if (upcomingRef.current?.length) {
+      syncReminders(upcomingRef.current, notificationPrivacy).catch(() => undefined);
+    }
+  }, [notificationPrivacy]);
+
   useEffect(() => {
     if (!uid || !linkedCoupleId) {
       setRecentPhotos([]);
@@ -275,7 +287,7 @@ export function CoupleProvider({ children }: { children: React.ReactNode }) {
     }
     const unsubEvents = subscribeUpcomingEvents(linkedCoupleId, toISODate(new Date()), (events) => {
       setUpcomingEvents(events);
-      syncReminders(events).catch((e: Error) => console.warn('[Nosotros] recordatorios:', e.message));
+      syncReminders(events, reminderPrivacy.current).catch((e: Error) => console.warn('[Nosotros] recordatorios:', e.message));
     });
     return unsubEvents;
   }, [uid, linkedCoupleId]);

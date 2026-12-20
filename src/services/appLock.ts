@@ -1,7 +1,14 @@
 import * as LocalAuthentication from 'expo-local-authentication';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
-import { describeCapability, parseLockSettings, type LockCapability, type LockSettings } from './appLockLogic';
+import {
+  describeCapability,
+  parseLockSettings,
+  parsePrivacySettings,
+  type LockCapability,
+  type LockSettings,
+  type PrivacySettings,
+} from './appLockLogic';
 
 /**
  * Bloqueo local de la app. Solo se guarda la preferencia (activado + tiempo) en el
@@ -24,6 +31,20 @@ export async function loadLockSettings(): Promise<LockSettings> {
 
 export async function saveLockSettings(settings: LockSettings): Promise<void> {
   await SecureStore.setItemAsync(STORAGE_KEY, JSON.stringify(settings), STORE_OPTIONS);
+}
+
+const PRIVACY_KEY = 'nosotros_privacy_v1';
+
+export async function loadPrivacySettings(): Promise<PrivacySettings> {
+  try {
+    return parsePrivacySettings(await SecureStore.getItemAsync(PRIVACY_KEY, STORE_OPTIONS));
+  } catch {
+    return parsePrivacySettings(null);
+  }
+}
+
+export async function savePrivacySettings(settings: PrivacySettings): Promise<void> {
+  await SecureStore.setItemAsync(PRIVACY_KEY, JSON.stringify(settings), STORE_OPTIONS);
 }
 
 export async function getLockCapability(): Promise<LockCapability> {
