@@ -17,7 +17,7 @@ import {
   subscribePhotos,
   togglePhotoReaction,
   uploadInstantPhoto,
-} from '../services/firebase';
+} from '../services/db';
 import { canSaveToGallery, saveToGallery } from '../services/saveImage';
 import { ImagePicker } from '../utils/optionalNative';
 import type { InstantPhoto } from '../types';

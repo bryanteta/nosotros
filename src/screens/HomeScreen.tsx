@@ -13,6 +13,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { ArrivedHomeButton } from '../components/ArrivedHomeButton';
+import { OutsideButton } from '../components/OutsideButton';
 import { AvatarFace } from '../components/Avatar';
 import { NotificationPrompt } from '../components/NotificationPrompt';
 import { DaysCounterModal } from '../components/DaysCounterModal';
@@ -24,7 +25,7 @@ import { useAuth } from '../context/AuthContext';
 import { useCouple } from '../context/CoupleContext';
 import { useTheme } from '../context/ThemeContext';
 import type { RootStackParamList } from '../navigation/types';
-import { sendPoke } from '../services/firebase';
+import { sendPoke } from '../services/db';
 import { daysBetween, formatRelative, fromISODate, tsToDate } from '../utils/date';
 import { firstName } from '../utils/format';
 import { tapMedium } from '../utils/haptics';
@@ -271,8 +272,12 @@ export default function HomeScreen() {
       ) : null}
 
       {/* Acceso rápido */}
-      <View className="flex-row items-center justify-between px-5 pb-4">
+      <View className="flex-row items-center px-5 pb-3">
         <ArrivedHomeButton variant="compact" />
+        <View className="w-2" />
+        <OutsideButton variant="compact" />
+      </View>
+      <View className="px-5 pb-4">
         <Button title="Actualizar mi mood" icon="add-circle-outline" variant="outline" onPress={() => setMoodOpen(true)} />
       </View>
 

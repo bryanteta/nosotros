@@ -5,7 +5,7 @@ import { DatePickerField } from '../components/DatePickerField';
 import { Button, Card, Screen, Txt } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { useCouple } from '../context/CoupleContext';
-import { completeSetup } from '../services/firebase';
+import { completeSetup } from '../services/db';
 import { tsToDate } from '../utils/date';
 import { firstName } from '../utils/format';
 import { success } from '../utils/haptics';

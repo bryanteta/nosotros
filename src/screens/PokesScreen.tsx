@@ -5,13 +5,14 @@ import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, ScrollView, T
 import Animated, { useAnimatedStyle, useSharedValue, withSequence, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArrivedHomeButton } from '../components/ArrivedHomeButton';
+import { OutsideButton } from '../components/OutsideButton';
 import { PressableScale } from '../components/PressableScale';
 import { Card, Input, SectionTitle, Txt } from '../components/ui';
 import { BUZZ_MESSAGE, CUSTOM_MESSAGE_MAX, PRESET_POKES } from '../constants/pokes';
 import { useAuth } from '../context/AuthContext';
 import { useCouple } from '../context/CoupleContext';
 import { useTheme } from '../context/ThemeContext';
-import { sendPoke } from '../services/firebase';
+import { sendPoke } from '../services/db';
 import type { PokeType } from '../types';
 import { formatRelative, tsToDate } from '../utils/date';
 import { firstName } from '../utils/format';
@@ -102,6 +103,9 @@ export default function PokesScreen() {
         </Txt>
 
         <View className="mt-5">
+          <OutsideButton />
+        </View>
+        <View className="mt-3">
           <ArrivedHomeButton />
         </View>
 

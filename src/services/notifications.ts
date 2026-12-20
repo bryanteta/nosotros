@@ -10,12 +10,18 @@ export const CHANNEL_DEFAULT = 'default';
 export const CHANNEL_BUZZ = 'buzz';
 /** "Llegué a casa": vibración larga y repetida, máxima prioridad. */
 export const CHANNEL_ARRIVED = 'arrived';
+/** "Estoy afuera": suena por el canal de ALARMA, así que se oye aunque el teléfono esté en silencio. */
+export const CHANNEL_OUTSIDE = 'outside_alarm';
+/** Categoría con el botón "¡Ya voy!" dentro de la notificación. */
+export const CATEGORY_OUTSIDE = 'outside';
+export const ACTION_OUTSIDE_ACK = 'outside_ack';
 
-export type PushChannel = 'default' | 'buzz' | 'arrived';
+export type PushChannel = 'default' | 'buzz' | 'arrived' | 'outside';
 const CHANNEL_IDS: Record<PushChannel, string> = {
   default: CHANNEL_DEFAULT,
   buzz: CHANNEL_BUZZ,
   arrived: CHANNEL_ARRIVED,
+  outside: CHANNEL_OUTSIDE,
 };
 
 /**
@@ -23,6 +29,8 @@ const CHANNEL_IDS: Record<PushChannel, string> = {
  * (ver PokeToast), así que el banner del sistema se omite para no duplicar.
  */
 export function configureNotifications(): void {
+  // Los canales (sobre todo el de alarma) deben existir antes de que llegue la primera push
+  ensureAndroidChannels().catch(() => undefined);
   Notifications.setNotificationHandler({
     handleNotification: async (notification) => {
       const data = notification.request.content.data as { kind?: string } | undefined;
@@ -38,8 +46,27 @@ export function configureNotifications(): void {
   });
 }
 
-async function ensureAndroidChannels(): Promise<void> {
+export async function ensureAndroidChannels(): Promise<void> {
   if (Platform.OS !== 'android') return;
+  await Notifications.setNotificationChannelAsync(CHANNEL_OUTSIDE, {
+    name: 'Estoy afuera (alarma)',
+    description: 'Suena como alarma, aunque el teléfono esté en silencio, cuando tu pareja está afuera esperando',
+    importance: Notifications.AndroidImportance.MAX,
+    sound: 'default',
+    audioAttributes: {
+      usage: Notifications.AndroidAudioUsage.ALARM,
+      contentType: Notifications.AndroidAudioContentType.SONIFICATION,
+      flags: { enforceAudibility: true, requestHardwareAudioVideoSynchronization: false },
+    },
+    bypassDnd: true,
+    enableVibrate: true,
+    vibrationPattern: [0, 1000, 400, 1000, 400, 1000, 400, 1000, 400, 1000],
+    lightColor: '#E26D74',
+    lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+  });
+  await Notifications.setNotificationCategoryAsync(CATEGORY_OUTSIDE, [
+    { identifier: ACTION_OUTSIDE_ACK, buttonTitle: '¡Ya voy! 🏃', options: { opensAppToForeground: true } },
+  ]).catch(() => undefined);
   await Notifications.setNotificationChannelAsync(CHANNEL_DEFAULT, {
     name: 'Nosotros',
     importance: Notifications.AndroidImportance.HIGH,
@@ -81,7 +108,8 @@ export async function getNotificationStatus(): Promise<NotificationStatus> {
 
 /** Pide permisos y devuelve el Expo push token del dispositivo (o null). */
 export async function registerForPushNotifications(): Promise<string | null> {
-  await ensureAndroidChannels();
+  // Si algún canal falla en este teléfono, igual se registra para recibir push
+  await ensureAndroidChannels().catch((e: Error) => console.warn('[Nosotros] canales:', e.message));
   if (!Device.isDevice) return null;
 
   const existing = await Notifications.getPermissionsAsync();
@@ -114,6 +142,8 @@ export interface PushPayload {
   body: string;
   data?: Record<string, unknown>;
   channel?: PushChannel;
+  /** Botones dentro de la notificación (ver CATEGORY_OUTSIDE) */
+  categoryId?: string;
 }
 
 export interface PushResult {
@@ -153,6 +183,7 @@ export async function sendPushNotification(to: string | null | undefined, payloa
         sound: 'default',
         priority: 'high',
         channelId: CHANNEL_IDS[payload.channel ?? 'default'],
+        ...(payload.categoryId ? { categoryId: payload.categoryId } : {}),
         interruptionLevel: (payload.channel ?? 'default') === 'default' ? 'active' : 'time-sensitive',
       }),
     });
@@ -173,6 +204,28 @@ export async function sendPushNotification(to: string | null | undefined, payloa
     return { ok: true, ticketId: ticket.id };
   } catch (error) {
     console.warn('[Nosotros] No se pudo enviar la notificación push', error);
+    return { ok: false, error: 'Sin conexión con el servicio de notificaciones.' };
+  }
+}
+
+/**
+ * Push "de solo datos" (sin título): no muestra nada por sí sola, pero despierta
+ * la app aunque esté cerrada para que ella misma suene como despertador.
+ */
+export async function sendDataPush(to: string | null | undefined, data: Record<string, unknown>): Promise<PushResult> {
+  if (!to) return { ok: false, error: 'Tu pareja todavía no activó las notificaciones en su teléfono.' };
+  try {
+    const res = await fetch(EXPO_PUSH_URL, {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ to, data, priority: 'high', _contentAvailable: true }),
+    });
+    const json = (await res.json()) as { data?: { status: string; message?: string; details?: { error?: string } } };
+    if (json.data?.status !== 'ok') {
+      return { ok: false, error: describePushError(json.data?.details?.error, json.data?.message) };
+    }
+    return { ok: true };
+  } catch {
     return { ok: false, error: 'Sin conexión con el servicio de notificaciones.' };
   }
 }

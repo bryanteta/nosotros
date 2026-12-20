@@ -7,7 +7,7 @@ import { Button, Card, Input, Screen, Txt } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { useCouple } from '../context/CoupleContext';
 import { useTheme } from '../context/ThemeContext';
-import { linkWithCode } from '../services/firebase';
+import { linkWithCode } from '../services/db';
 import { firstName, formatInviteCode, normalizeInviteCode } from '../utils/format';
 import { success, warning } from '../utils/haptics';
 

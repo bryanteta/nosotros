@@ -4,30 +4,24 @@ import {
   isSuccessResponse,
   statusCodes,
 } from '@react-native-google-signin/google-signin';
-import {
-  GoogleAuthProvider,
-  type User,
-  onAuthStateChanged,
-  reauthenticateWithCredential,
-  signInWithCredential,
-  signOut,
-} from 'firebase/auth';
-import type { Unsubscribe } from 'firebase/firestore';
+import type { User } from '@supabase/supabase-js';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { googleAuthConfig } from '../config/firebaseConfig';
-import { auth, deleteMyAccount, ensureUserDoc, savePushToken, subscribeUser } from '../services/firebase';
+import { type Unsubscribe, deleteMyAccount, savePushToken, subscribeUser } from '../services/db';
+import { copyLegacyProfile, signInLegacy, signOutLegacy } from '../services/legacy';
+import { supabase } from '../services/supabase';
 import { registerForPushNotifications, registerIfAlreadyAllowed } from '../services/notifications';
 import type { UserDoc } from '../types';
 
 // Inicio de sesión nativo de Google (sin navegador). El idToken se emite para el
-// cliente web, que es el que Firebase Auth reconoce.
+// cliente web, que Supabase (y Firebase, para la copia de seguridad) reconocen.
 GoogleSignin.configure({
   webClientId: googleAuthConfig.webClientId,
   iosClientId: googleAuthConfig.iosClientId,
 });
 
 interface AuthContextValue {
-  firebaseUser: User | null;
+  authUser: User | null;
   userDoc: UserDoc | null;
   initializing: boolean;
   signingIn: boolean;
@@ -37,53 +31,67 @@ interface AuthContextValue {
   signOutUser: () => Promise<void>;
   /** Pide permiso y registra este teléfono para recibir push. Lanza un error con el motivo si falla. */
   enableNotifications: () => Promise<void>;
-  /** Borra perfil y cuenta (hay que estar desvinculado). Vuelve a pedir Google si hace falta. */
+  /** Borra la cuenta (y la pareja con sus datos compartidos). */
   deleteAccount: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [authUser, setAuthUser] = useState<User | null>(null);
   const [userDoc, setUserDoc] = useState<UserDoc | null>(null);
   const [initializing, setInitializing] = useState(true);
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
 
-  // Sesión de Firebase + documento del usuario en tiempo real
+  // Sesión de Supabase + perfil en tiempo real
   useEffect(() => {
     let unsubDoc: Unsubscribe | null = null;
-    const unsubAuth = onAuthStateChanged(auth, async (user) => {
+    let currentId: string | null | undefined; // undefined = aún no se sabe
+
+    const apply = (user: User | null) => {
+      if ((user?.id ?? null) === currentId) {
+        setAuthUser(user);
+        return;
+      }
+      currentId = user?.id ?? null;
       unsubDoc?.();
       unsubDoc = null;
-      setFirebaseUser(user);
+      setAuthUser(user);
       if (!user) {
         setUserDoc(null);
         setInitializing(false);
         return;
       }
-      try {
-        await ensureUserDoc(user);
-      } catch (e) {
-        setAuthError(`No pudimos preparar tu perfil: ${(e as Error).message}`);
-      }
       unsubDoc = subscribeUser(
-        user.uid,
+        user.id,
         (doc) => {
           setUserDoc(doc);
           setInitializing(false);
         },
-        () => setInitializing(false),
+        (e) => {
+          setAuthError(`No pudimos cargar tu perfil: ${e.message}`);
+          setInitializing(false);
+        },
       );
+      void copyLegacyProfile(user.id);
       // Sin ventana de permiso al arrancar: solo se registra si ya lo dio antes.
-      // El permiso se pide en contexto (aviso en Inicio / Ajustes).
       registerIfAlreadyAllowed()
-        .then((token) => (token ? savePushToken(user.uid, token) : undefined))
+        .then((token) => (token ? savePushToken(user.id, token) : undefined))
         .catch((e: Error) => console.warn('[Nosotros] push:', e.message));
+    };
+
+    supabase.auth
+      .getSession()
+      .then(({ data }) => apply(data.session?.user ?? null))
+      .catch(() => apply(null));
+    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
+      // Fuera del callback: Supabase recomienda no llamar a la API dentro de él
+      setTimeout(() => apply(session?.user ?? null), 0);
     });
     return () => {
-      unsubAuth();
+      sub.subscription.unsubscribe();
       unsubDoc?.();
     };
   }, []);
@@ -97,7 +105,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!isSuccessResponse(response)) return; // canceló la ventana de Google
       const idToken = response.data.idToken;
       if (!idToken) throw new Error('Google no devolvió un token válido.');
-      await signInWithCredential(auth, GoogleAuthProvider.credential(idToken));
+      const { error } = await supabase.auth.signInWithIdToken({ provider: 'google', token: idToken });
+      if (error) throw new Error(error.message);
+      signInLegacy(idToken);
     } catch (e) {
       if (isErrorWithCode(e)) {
         if (e.code === statusCodes.SIGN_IN_CANCELLED) return;
@@ -116,7 +126,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const enableNotifications = useCallback(async () => {
-    const uid = auth.currentUser?.uid;
+    const uid = (await supabase.auth.getUser()).data.user?.id;
     if (!uid) return;
     const token = await registerForPushNotifications();
     if (!token) throw new Error('No se concedió el permiso de notificaciones.');
@@ -124,33 +134,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const deleteAccount = useCallback(async () => {
-    const user = auth.currentUser;
-    if (!user) return;
-    try {
-      await deleteMyAccount(user);
-    } catch (e) {
-      if ((e as { code?: string }).code !== 'auth/requires-recent-login') throw e;
-      // Firebase pide un inicio de sesión reciente: se vuelve a abrir Google y se reintenta
-      const response = await GoogleSignin.signIn();
-      if (!isSuccessResponse(response) || !response.data.idToken) throw new Error('Cancelaste la confirmación con Google.');
-      await reauthenticateWithCredential(user, GoogleAuthProvider.credential(response.data.idToken));
-      await deleteMyAccount(user);
-    }
+    await deleteMyAccount();
     await GoogleSignin.signOut().catch(() => undefined);
+    await supabase.auth.signOut().catch(() => undefined);
+    await signOutLegacy();
   }, []);
 
   const signOutUser = useCallback(async () => {
-    if (auth.currentUser) {
+    const uid = (await supabase.auth.getSession()).data.session?.user.id;
+    if (uid) {
       // Este dispositivo deja de recibir notificaciones de la pareja
-      await savePushToken(auth.currentUser.uid, '').catch(() => undefined);
+      await savePushToken(uid, '').catch(() => undefined);
     }
     await GoogleSignin.signOut().catch(() => undefined);
-    await signOut(auth);
+    await supabase.auth.signOut();
+    await signOutLegacy();
   }, []);
 
   const value = useMemo<AuthContextValue>(
     () => ({
-      firebaseUser,
+      authUser,
       userDoc,
       initializing,
       signingIn,
@@ -161,7 +164,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       enableNotifications,
       deleteAccount,
     }),
-    [firebaseUser, userDoc, initializing, signingIn, authError, signInWithGoogle, signOutUser, enableNotifications, deleteAccount],
+    [authUser, userDoc, initializing, signingIn, authError, signInWithGoogle, signOutUser, enableNotifications, deleteAccount],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

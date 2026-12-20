@@ -7,7 +7,7 @@ import { CATEGORIES, CATEGORY_ORDER } from '../constants/categories';
 import { useAuth } from '../context/AuthContext';
 import { useCouple } from '../context/CoupleContext';
 import { useTheme } from '../context/ThemeContext';
-import { deleteCalendarEvent, notifyPartner, subscribeEventsBetween, subscribeUpcomingEvents } from '../services/firebase';
+import { deleteCalendarEvent, notifyPartner, subscribeEventsBetween, subscribeUpcomingEvents } from '../services/db';
 import type { CalendarEvent, EventCategory } from '../types';
 import {
   WEEKDAY_INITIALS,

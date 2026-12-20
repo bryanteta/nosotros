@@ -6,7 +6,7 @@ import { CATEGORIES, CATEGORY_ORDER } from '../constants/categories';
 import { useAuth } from '../context/AuthContext';
 import { useCouple } from '../context/CoupleContext';
 import { useTheme } from '../context/ThemeContext';
-import { addCalendarEvent, notifyPartner, updateCalendarEvent } from '../services/firebase';
+import { addCalendarEvent, notifyPartner, updateCalendarEvent } from '../services/db';
 import type { CalendarEvent, EventCategory } from '../types';
 import { formatDayMonth, fromISODate, toISODate } from '../utils/date';
 import { success } from '../utils/haptics';

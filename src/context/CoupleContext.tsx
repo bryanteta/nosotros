@@ -1,29 +1,37 @@
 import * as Notifications from 'expo-notifications';
-import type { Timestamp, Unsubscribe } from 'firebase/firestore';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  claimCouple,
-  clearCoupleId,
   getOrCreatePendingCouple,
   markSeen,
+  repeatOutside,
+  sendOutside,
+  sendPoke,
   subscribeCouple,
-  migrateBase64Photos,
   subscribePhotosSince,
   subscribeUpcomingEvents,
   subscribeNewDocs,
   subscribePokes,
   subscribeUser,
-} from '../services/firebase';
+} from '../services/db';
+import { backupIfDue, importLegacyIfNeeded } from '../services/legacy';
+import type { Timestamp } from '../utils/ts';
 import type { CalendarEvent, CoupleDoc, InstantPhoto, Poke, UserDoc } from '../types';
 import { CATEGORIES } from '../constants/categories';
 import { getMood } from '../constants/moods';
 import { firstName } from '../utils/format';
-import { ARRIVED_MESSAGE } from '../constants/pokes';
-import { arrivedAlert, receivedPoke, strongBuzz } from '../utils/haptics';
+import {
+  ARRIVED_MESSAGE,
+  OUTSIDE_ACK_MESSAGE,
+  OUTSIDE_MAX_ATTEMPTS,
+  OUTSIDE_MESSAGE,
+  OUTSIDE_PENDING_MS,
+  OUTSIDE_REPEAT_MS,
+} from '../constants/pokes';
+import { ACTION_OUTSIDE_ACK } from '../services/notifications';
+import { stopAlarm } from '../../modules/nosotros-alarm';
+import { arrivedAlert, receivedPoke, strongBuzz, success } from '../utils/haptics';
 import { syncReminders } from '../services/reminders';
 import { toISODate } from '../utils/date';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { cloudinaryEnabled } from '../config/cloudinary';
 
 /** Aviso en la app por algo que hizo la pareja (ánimo, foto, calendario, avatar). */
 export interface Activity {
@@ -33,6 +41,26 @@ export interface Activity {
   body: string;
 }
 import { useAuth } from './AuthContext';
+
+/** Mi aviso de "estoy afuera" en curso. */
+export interface OutsideState {
+  startedAt: number;
+  attempts: number;
+  status: 'sending' | 'waiting' | 'answered' | 'timeout' | 'error';
+  error?: string;
+}
+
+/** El último "estoy afuera" que me mandaron y aún no contesto (o null). */
+function pendingOutsideFor(all: Poke[], uid: string): Poke | null {
+  const latest = all.find((p) => p.receiverId === uid && p.message === OUTSIDE_MESSAGE);
+  if (!latest) return null;
+  const at = latest.createdAt?.toMillis() ?? 0;
+  if (Date.now() - at > OUTSIDE_PENDING_MS) return null;
+  const answered = all.some(
+    (p) => p.senderId === uid && p.message === OUTSIDE_ACK_MESSAGE && (p.createdAt?.toMillis() ?? 0) >= at,
+  );
+  return answered ? null : latest;
+}
 
 interface CoupleContextValue {
   couple: CoupleDoc | null;
@@ -54,6 +82,14 @@ interface CoupleContextValue {
   markPhotosSeen: () => void;
   /** Próximos eventos (desde hoy) */
   upcomingEvents: CalendarEvent[];
+  /** "Estoy afuera" que yo mandé */
+  outside: OutsideState | null;
+  startOutside: () => void;
+  cancelOutside: () => void;
+  /** "Estoy afuera" que me mandó mi pareja y aún no contesto */
+  incomingOutside: Poke | null;
+  answerOutside: () => Promise<void>;
+  dismissOutside: () => void;
 }
 
 const ms = (t: Timestamp | null | undefined) => t?.toMillis?.() ?? 0;
@@ -77,6 +113,9 @@ export function CoupleProvider({ children }: { children: React.ReactNode }) {
   const [activity, setActivity] = useState<Activity | null>(null);
   const [recentPhotos, setRecentPhotos] = useState<InstantPhoto[]>([]);
   const [upcomingEvents, setUpcomingEvents] = useState<CalendarEvent[]>([]);
+  const [outside, setOutside] = useState<OutsideState | null>(null);
+  const [incomingOutside, setIncomingOutside] = useState<Poke | null>(null);
+  const dismissedOutside = useRef(new Set<string>());
 
   // 1. Pareja vinculada
   useEffect(() => {
@@ -90,19 +129,10 @@ export function CoupleProvider({ children }: { children: React.ReactNode }) {
       coupleId,
       (c) => {
         setCoupleLoading(false);
-        if (!c) {
-          // La pareja se desvinculó: liberamos nuestro perfil también
-          setCouple(null);
-          clearCoupleId(uid).catch(() => undefined);
-          return;
-        }
+        // Si la pareja se desvinculó, la base ya liberó los dos perfiles
         setCouple(c);
       },
-      () => {
-        setCoupleLoading(false);
-        setCouple(null);
-        clearCoupleId(uid).catch(() => undefined);
-      },
+      () => setCoupleLoading(false),
     );
   }, [uid, coupleId]);
 
@@ -112,26 +142,19 @@ export function CoupleProvider({ children }: { children: React.ReactNode }) {
       setPendingCode(null);
       return undefined;
     }
+    // Cuando la pareja use el código, la base vincula los dos perfiles y
+    // nuestro perfil (en tiempo real) trae el coupleId: no hay que hacer nada más.
     let cancelled = false;
-    let unsub: Unsubscribe | undefined;
     setPendingError(null);
-    getOrCreatePendingCouple(uid)
-      .then((pendingId) => {
-        if (cancelled) return;
-        unsub = subscribeCouple(pendingId, (c) => {
-          if (!c) return;
-          setPendingCode(c.inviteCode);
-          if (c.user2Id && c.user1Id === uid) {
-            claimCouple(uid, c.coupleId).catch((e: Error) => setPendingError(e.message));
-          }
-        });
+    getOrCreatePendingCouple()
+      .then((code) => {
+        if (!cancelled) setPendingCode(code);
       })
       .catch((e: Error) => {
         if (!cancelled) setPendingError(e.message);
       });
     return () => {
       cancelled = true;
-      unsub?.();
     };
   }, [uid, coupleId, pendingAttempt]);
 
@@ -162,7 +185,14 @@ export function CoupleProvider({ children }: { children: React.ReactNode }) {
     }
     return subscribePokes(linkedCoupleId, (all, added, isInitial) => {
       setRecentPokes(all);
+      // "Estoy afuera" pendiente (también al abrir la app desde la notificación)
+      const pendingOut = pendingOutsideFor(all, uid);
+      setIncomingOutside(pendingOut && !dismissedOutside.current.has(pendingOut.id) ? pendingOut : null);
       if (isInitial) return;
+      if (added.some((p) => p.receiverId === uid && p.message === OUTSIDE_MESSAGE)) {
+        strongBuzz();
+        return;
+      }
       const incoming = added.filter((p) => p.receiverId === uid);
       if (!incoming.length) return;
       const latest = incoming[0];
@@ -260,21 +290,147 @@ export function CoupleProvider({ children }: { children: React.ReactNode }) {
     return subscribePhotosSince(linkedCoupleId, seenPhotosMs, setRecentPhotos);
   }, [uid, linkedCoupleId, seenPhotosMs]);
 
-  // Pasa a Cloudinary las fotos viejas pesadas, una sola vez por teléfono y sin estorbar
+  // Datos de antes (Firebase) → una sola vez; y copia de seguridad diaria a Firebase.
+  // Ninguna de las dos bloquea la app: si fallan, se reintentan la próxima vez.
+  const importedAt = couple?.importedAt?.toMillis?.() ?? null;
+  const coupleRef = useRef(couple);
+  coupleRef.current = couple;
+  const linkedPartner = couple?.user2Id ?? null;
   useEffect(() => {
-    if (!uid || !linkedCoupleId || !cloudinaryEnabled()) return undefined;
-    const key = `nosotros.migrated.${linkedCoupleId}`;
+    if (!uid || !linkedCoupleId || !linkedPartner) return undefined;
     const t = setTimeout(async () => {
+      const c = coupleRef.current;
+      if (!c) return;
       try {
-        if (await AsyncStorage.getItem(key)) return;
-        await migrateBase64Photos(linkedCoupleId);
-        await AsyncStorage.setItem(key, '1');
+        if (!importedAt) {
+          const n = await importLegacyIfNeeded(c);
+          if (n > 0) showActivity({ emoji: '📦', title: 'Recuperamos sus datos', body: `Se trajeron ${n} registros de antes` });
+        }
       } catch (e) {
-        console.warn('[Nosotros] migración de fotos:', (e as Error).message);
+        console.warn('[Nosotros] datos de antes:', (e as Error).message);
       }
-    }, 8000);
+      try {
+        await backupIfDue(c);
+      } catch (e) {
+        console.warn('[Nosotros] copia de seguridad:', (e as Error).message);
+      }
+    }, 4000);
     return () => clearTimeout(t);
-  }, [uid, linkedCoupleId]);
+  }, [uid, linkedCoupleId, linkedPartner, importedAt, showActivity]);
+
+  // 8. "Estoy afuera" — yo aviso: alarma en su teléfono, repetida hasta que conteste
+  const outsideRef = useRef<OutsideState | null>(null);
+  const outsideTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+  const peopleRef = useRef({ userDoc, partner, couple });
+  peopleRef.current = { userDoc, partner, couple };
+
+  const setOutsideState = useCallback((next: OutsideState | null) => {
+    outsideRef.current = next;
+    setOutside(next);
+  }, []);
+  const stopOutsideTimer = useCallback(() => {
+    if (outsideTimer.current) clearInterval(outsideTimer.current);
+    outsideTimer.current = null;
+  }, []);
+
+  const startOutside = useCallback(async () => {
+    const { userDoc: me, partner: other, couple: c } = peopleRef.current;
+    if (!me || !other || !c) return;
+    stopOutsideTimer();
+    const startedAt = Date.now();
+    setOutsideState({ startedAt, attempts: 1, status: 'sending' });
+    try {
+      const res = await sendOutside({ coupleId: c.coupleId, sender: me, receiver: other });
+      if (!res.ok) throw new Error(res.error ?? 'No se pudo enviar la alarma.');
+    } catch (e) {
+      if (outsideRef.current?.startedAt === startedAt) {
+        setOutsideState({ startedAt, attempts: 1, status: 'error', error: (e as Error).message });
+      }
+      return;
+    }
+    if (outsideRef.current?.startedAt !== startedAt) return; // la cancelaron mientras tanto
+    setOutsideState({ startedAt, attempts: 1, status: 'waiting' });
+    outsideTimer.current = setInterval(() => {
+      const cur = outsideRef.current;
+      if (!cur || cur.startedAt !== startedAt || cur.status !== 'waiting') {
+        stopOutsideTimer();
+        return;
+      }
+      if (cur.attempts >= OUTSIDE_MAX_ATTEMPTS) {
+        stopOutsideTimer();
+        setOutsideState({ ...cur, status: 'timeout' });
+        return;
+      }
+      const attempts = cur.attempts + 1;
+      setOutsideState({ ...cur, attempts });
+      const { userDoc: me2, partner: other2 } = peopleRef.current;
+      if (me2 && other2) void repeatOutside(me2, other2, attempts);
+    }, OUTSIDE_REPEAT_MS);
+  }, [setOutsideState, stopOutsideTimer]);
+
+  const cancelOutside = useCallback(() => {
+    stopOutsideTimer();
+    setOutsideState(null);
+  }, [setOutsideState, stopOutsideTimer]);
+
+  useEffect(() => stopOutsideTimer, [stopOutsideTimer]);
+
+  // Contestó "¡Ya voy!"
+  useEffect(() => {
+    const cur = outsideRef.current;
+    if (!cur || (cur.status !== 'waiting' && cur.status !== 'timeout') || !partnerId) return;
+    const answered = recentPokes.some(
+      (p) => p.senderId === partnerId && p.message === OUTSIDE_ACK_MESSAGE && ms(p.createdAt) >= cur.startedAt - 5000,
+    );
+    if (!answered) return;
+    stopOutsideTimer();
+    setOutsideState({ ...cur, status: 'answered' });
+    success();
+  }, [recentPokes, partnerId, setOutsideState, stopOutsideTimer]);
+
+  // Ella contesta: desde la ventana de la app o desde el botón de la notificación
+  const answering = useRef(false);
+  const answerOutside = useCallback(async () => {
+    const { userDoc: me, partner: other, couple: c } = peopleRef.current;
+    const pending = incomingOutsideRef.current;
+    if (!me || !other || !c || answering.current) return;
+    answering.current = true;
+    try {
+      await sendPoke({ coupleId: c.coupleId, sender: me, receiver: other, type: 'preset', message: OUTSIDE_ACK_MESSAGE });
+      if (pending) dismissedOutside.current.add(pending.id);
+      setIncomingOutside(null);
+      stopAlarm();
+      success();
+    } finally {
+      answering.current = false;
+    }
+  }, []);
+  const incomingOutsideRef = useRef<Poke | null>(null);
+  incomingOutsideRef.current = incomingOutside;
+
+  const dismissOutside = useCallback(() => {
+    const pending = incomingOutsideRef.current;
+    if (pending) dismissedOutside.current.add(pending.id);
+    setIncomingOutside(null);
+  }, []);
+
+  // Botón "¡Ya voy!" de la notificación (también si abrió la app con él)
+  const handledResponses = useRef(new Set<string>());
+  useEffect(() => {
+    if (!uid || !linkedCoupleId) return undefined;
+    const handle = (r: Notifications.NotificationResponse | null) => {
+      if (!r || r.actionIdentifier !== ACTION_OUTSIDE_ACK) return;
+      const id = r.notification.request.identifier;
+      if (handledResponses.current.has(id)) return;
+      handledResponses.current.add(id);
+      // Solo si sigue siendo reciente (no contestar avisos de hace horas al abrir la app)
+      if (Date.now() - r.notification.date > OUTSIDE_PENDING_MS) return;
+      answerOutside().catch((e: Error) => console.warn('[Nosotros] ya voy:', e.message));
+    };
+    const sub = Notifications.addNotificationResponseReceivedListener(handle);
+    Notifications.getLastNotificationResponseAsync().then(handle).catch(() => undefined);
+    return () => sub.remove();
+  }, [uid, linkedCoupleId, answerOutside]);
 
   // 7. No leídos
   const seenPokesAt = userDoc?.seenPokesAt;
@@ -335,8 +491,20 @@ export function CoupleProvider({ children }: { children: React.ReactNode }) {
       markPokesSeen,
       markPhotosSeen,
       upcomingEvents,
+      outside,
+      startOutside: () => void startOutside(),
+      cancelOutside,
+      incomingOutside,
+      answerOutside,
+      dismissOutside,
     }),
     [
+      outside,
+      startOutside,
+      cancelOutside,
+      incomingOutside,
+      answerOutside,
+      dismissOutside,
       couple,
       partner,
       pendingCode,

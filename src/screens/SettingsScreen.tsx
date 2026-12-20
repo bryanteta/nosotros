@@ -14,7 +14,7 @@ import { useAuth } from '../context/AuthContext';
 import { useCouple } from '../context/CoupleContext';
 import { useTheme } from '../context/ThemeContext';
 import { cloudinaryEnabled } from '../config/cloudinary';
-import { migrateBase64Photos, notifyPartner, unlinkCouple, updateAnniversary, updateAvatar } from '../services/firebase';
+import { migrateBase64Photos, notifyPartner, unlinkCouple, updateAnniversary, updateAvatar } from '../services/db';
 import { formatLongDate, tsToDate } from '../utils/date';
 import { firstName, formatInviteCode } from '../utils/format';
 import { success, tapLight, warning } from '../utils/haptics';

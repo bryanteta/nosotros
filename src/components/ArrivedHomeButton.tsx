@@ -5,7 +5,7 @@ import { PressableScale } from './PressableScale';
 import { useAuth } from '../context/AuthContext';
 import { useCouple } from '../context/CoupleContext';
 import { useTheme } from '../context/ThemeContext';
-import { sendArrivedHome } from '../services/firebase';
+import { sendArrivedHome } from '../services/db';
 import { firstName } from '../utils/format';
 import { success, tapHeavy } from '../utils/haptics';
 import { Txt } from './ui';

@@ -8,7 +8,7 @@ import { getMood, MOOD_TEXT_MAX } from '../constants/moods';
 import { useAuth } from '../context/AuthContext';
 import { useCouple } from '../context/CoupleContext';
 import { useTheme } from '../context/ThemeContext';
-import { subscribeMoodHistorySince, updateMood } from '../services/firebase';
+import { subscribeMoodHistorySince, updateMood } from '../services/db';
 import type { MoodHistoryEntry, MoodKey } from '../types';
 import { formatTime, startOfDay, tsToDate } from '../utils/date';
 import { firstName } from '../utils/format';

@@ -1,4 +1,4 @@
-import type { Timestamp } from 'firebase/firestore';
+import type { Timestamp } from '../utils/ts';
 
 export type MoodKey =
   | 'happy'
@@ -39,6 +39,8 @@ export interface CoupleDoc {
   user1Id: string;
   user2Id: string | null;
   anniversaryDate: Timestamp | null;
+  /** Cuándo se trajeron los datos de Firebase (null = aún no) */
+  importedAt?: Timestamp | null;
   createdAt: Timestamp | null;
 }
 
@@ -71,7 +73,7 @@ export interface CalendarEvent extends CalendarEventInput {
 export interface InstantPhoto {
   id: string;
   senderId: string;
-  /** URL de Cloudinary, o data URI en las fotos viejas */
+  /** URL de Cloudinary */
   imageUrl: string;
   imageWidth?: number;
   imageHeight?: number;

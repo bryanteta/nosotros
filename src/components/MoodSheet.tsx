@@ -3,7 +3,7 @@ import { Alert, View } from 'react-native';
 import { MOOD_TEXT_MAX } from '../constants/moods';
 import { useAuth } from '../context/AuthContext';
 import { useCouple } from '../context/CoupleContext';
-import { updateMood } from '../services/firebase';
+import { updateMood } from '../services/db';
 import type { MoodKey } from '../types';
 import { success } from '../utils/haptics';
 import { BottomSheet } from './BottomSheet';

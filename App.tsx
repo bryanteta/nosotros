@@ -11,6 +11,7 @@ import { AuthProvider } from "./src/context/AuthContext";
 import { CoupleProvider } from "./src/context/CoupleContext";
 import RootNavigator from "./src/navigation/RootNavigator";
 import { ActivityToast, PokeToast } from "./src/components/PokeToast";
+import { OutsideAlert } from "./src/components/OutsideAlert";
 import { configureNotifications } from "./src/services/notifications";
 import { ErrorBoundary } from "./src/components/ErrorBoundary";
 
@@ -29,6 +30,7 @@ export default function App() {
               <RootNavigator />
               <PokeToast />
               <ActivityToast />
+              <OutsideAlert />
             </CoupleProvider>
           </AuthProvider>
         </ThemeProvider>

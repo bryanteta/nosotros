@@ -37,7 +37,7 @@ type Stage = 'splash' | 'login' | 'link' | 'setup' | 'main';
 
 export default function RootNavigator() {
   const { isDark, colors } = useTheme();
-  const { firebaseUser, userDoc, initializing } = useAuth();
+  const { authUser, userDoc, initializing } = useAuth();
   const { couple, loading } = useCouple();
 
   const navTheme = useMemo<Theme>(() => {
@@ -57,8 +57,8 @@ export default function RootNavigator() {
   }, [isDark, colors]);
 
   let stage: Stage;
-  if (initializing || (firebaseUser && !userDoc)) stage = 'splash';
-  else if (!firebaseUser || !userDoc) stage = 'login';
+  if (initializing || (authUser && !userDoc)) stage = 'splash';
+  else if (!authUser || !userDoc) stage = 'login';
   else if (!userDoc.coupleId) stage = 'link';
   else if (loading || !couple) stage = 'splash';
   else if (!userDoc.avatarId || !couple.anniversaryDate) stage = 'setup';
