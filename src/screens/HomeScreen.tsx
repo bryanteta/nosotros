@@ -1,7 +1,8 @@
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Image, Pressable, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { Image, Pressable, Text, View } from 'react-native';
 import Animated, {
   Easing,
   useAnimatedStyle,
@@ -18,12 +19,13 @@ import { AvatarFace } from '../components/Avatar';
 import { NotificationPrompt } from '../components/NotificationPrompt';
 import { DaysCounterModal } from '../components/DaysCounterModal';
 import { MoodSheet } from '../components/MoodSheet';
-import { Button, IconButton, Screen, Txt } from '../components/ui';
+import { Button, Screen, Txt } from '../components/ui';
 import { AVATAR_TAP_MESSAGE } from '../constants/pokes';
 import { getMood } from '../constants/moods';
 import { useAuth } from '../context/AuthContext';
 import { useCouple } from '../context/CoupleContext';
 import { useTheme } from '../context/ThemeContext';
+import { useChatUnread } from '../hooks/useChatUnread';
 import type { RootStackParamList } from '../navigation/types';
 import { sendPoke } from '../services/db';
 import { daysBetween, formatRelative, fromISODate, tsToDate } from '../utils/date';
@@ -105,6 +107,7 @@ export default function HomeScreen() {
   const nextEvent = upcomingEvents[0] ?? null;
   const { colors } = useTheme();
   const now = useNow(30_000);
+  const chatUnread = useChatUnread();
 
   const [counterOpen, setCounterOpen] = useState(false);
   const [moodOpen, setMoodOpen] = useState(false);
@@ -168,7 +171,20 @@ export default function HomeScreen() {
           </Txt>
         </Pressable>
         <View className="flex-row items-center">
-          <IconButton icon="settings-outline" label="Ajustes" onPress={() => navigation.navigate('Settings')} />
+          <Pressable
+            onPress={() => navigation.navigate('Chat')}
+            hitSlop={6}
+            accessibilityRole="button"
+            accessibilityLabel={chatUnread ? `Chat, ${chatUnread} mensajes sin leer` : 'Chat'}
+            className="h-10 w-10 items-center justify-center rounded-full border border-line bg-card active:opacity-70 dark:border-line-dark dark:bg-card-dark"
+          >
+            <Ionicons name="chatbubble-ellipses-outline" size={21} color={colors.ink} />
+            {chatUnread ? (
+              <View className="absolute -right-1 -top-1 min-w-[19px] items-center rounded-full border-2 border-paper bg-coral px-1 dark:border-paper-dark">
+                <Text style={{ color: '#FFFFFF', fontSize: 10.5, fontWeight: '700' }}>{chatUnread > 99 ? '99+' : chatUnread}</Text>
+              </View>
+            ) : null}
+          </Pressable>
           <Pressable
             onPress={() => navigation.navigate('Settings')}
             accessibilityLabel="Perfil"

@@ -1,0 +1,44 @@
+# Changelog
+
+## [Sin publicar] — 2026-12-20
+
+### Añadido
+- **Chat privado de pareja** (fases 2 y parte de la 3):
+  - **Mensajes de texto:**
+    - Envío optimista con id de cliente y sin duplicados.
+    - Cola sin conexión que sobrevive al cierre de la app, con reintento automático y manual.
+    - Historial paginado de 50 en 50 con cursor, y resincronización al reconectar.
+  - **Estados del mensaje:** Pendiente, Enviando, Enviado, Entregado, Leído y Error. Entregado y Leído solo aparecen con confirmación real de la pareja.
+  - **Tiempo real:** mensajes, ediciones, eliminaciones, reacciones y confirmaciones.
+  - **Escribiendo… y "En el chat"** por canal privado (Broadcast y Presence).
+  - **Respuestas:** se responde deslizando a la derecha o con pulsación prolongada. Tocar la cita salta al original y lo resalta.
+  - **Reacciones** ❤️ 😂 😍 🥺 😘 😢 🔥 👍: una por persona; se pueden cambiar o quitar.
+  - **Edición y eliminación:**
+    - Editar dentro de 15 minutos (validado en el servidor), con la etiqueta "Editado".
+    - Eliminar para ambos ("Este mensaje fue eliminado") o solo para mí.
+    - Copiar texto y marcar favoritos privados.
+  - **Búsqueda de texto y lista de favoritos.**
+  - **Interfaz:**
+    - Separadores de fecha, agrupación de mensajes seguidos y marca "mensajes nuevos".
+    - Botón para volver al último mensaje, con contador.
+    - Enlaces tocables, borrador guardado y límite de 2000 caracteres.
+    - Modo claro y oscuro.
+  - **Inicio:** botón de chat con contador de no leídos (reemplaza al engrane; Ajustes sigue en la foto de perfil).
+  - **Notificaciones enviadas por el servidor** (`pg_net` → Expo):
+    - Vista previa discreta por defecto.
+    - Preferencias: activar, mostrar texto, sonido, vibración y silenciar 1 h, 8 h o siempre.
+    - No notifica si el receptor tiene el chat abierto, y tocar la notificación abre el chat.
+- Migración `supabase/migrations/20261220_001_chat.sql` (idempotente, sin borrar datos).
+- Pruebas con Jest (`npm test`): 25 pruebas del contador de relación y de la lógica del chat.
+
+### Corregido
+- **Contador de relación:** del 31 de enero al 1 de marzo de 2025 mostraba días negativos. Ahora da 29 días, sin valores negativos, con meses de 28 a 31 días y años bisiestos.
+- **Aniversario del 29 de febrero:** en años no bisiestos se celebra el 28 (antes saltaba al 1 de marzo).
+
+### Cambiado
+- **Al cerrar sesión, borrar la cuenta o desvincularse** se borra la copia local del chat del teléfono.
+- **README** actualizado a la arquitectura real (Supabase).
+
+## 8aa7eec — Mudanza a Supabase
+- Supabase como base principal; Firebase como importación y copia diaria.
+- Botón "Estoy afuera" con alarma nativa en Android.

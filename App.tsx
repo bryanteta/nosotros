@@ -9,6 +9,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { ThemeProvider } from "./src/context/ThemeContext";
 import { AuthProvider } from "./src/context/AuthContext";
 import { CoupleProvider } from "./src/context/CoupleContext";
+import { ChatUnreadProvider } from "./src/hooks/useChatUnread";
 import RootNavigator from "./src/navigation/RootNavigator";
 import { ActivityToast, PokeToast } from "./src/components/PokeToast";
 import { OutsideAlert } from "./src/components/OutsideAlert";
@@ -27,10 +28,12 @@ export default function App() {
         <ThemeProvider>
           <AuthProvider>
             <CoupleProvider>
-              <RootNavigator />
-              <PokeToast />
-              <ActivityToast />
-              <OutsideAlert />
+              <ChatUnreadProvider>
+                <RootNavigator />
+                <PokeToast />
+                <ActivityToast />
+                <OutsideAlert />
+              </ChatUnreadProvider>
             </CoupleProvider>
           </AuthProvider>
         </ThemeProvider>

@@ -59,42 +59,50 @@ export interface RelationshipBreakdown {
   totalMonths: number;
 }
 
+/** Misma fecha n meses después; si ese día no existe (31 → febrero) usa el último del mes. */
+export function addMonthsClamped(d: Date, n: number): Date {
+  const y = d.getFullYear();
+  const m = d.getMonth() + n;
+  const target = new Date(y, m, 1);
+  const day = Math.min(d.getDate(), daysInMonth(target.getFullYear(), target.getMonth()));
+  return new Date(target.getFullYear(), target.getMonth(), day);
+}
+
+/**
+ * Años, meses, semanas y días desde `from` hasta `to` (días naturales, hora local).
+ * Los meses completos se cuentan desde la fecha original (31 ene → 28 feb → 31 mar),
+ * así nunca salen valores negativos. Fechas futuras → todo en cero.
+ */
 export function relationshipBreakdown(from: Date, to: Date): RelationshipBreakdown {
-  let years = to.getFullYear() - from.getFullYear();
-  let months = to.getMonth() - from.getMonth();
-  let days = to.getDate() - from.getDate();
-  if (days < 0) {
-    months -= 1;
-    const prevMonth = to.getMonth() === 0 ? 11 : to.getMonth() - 1;
-    const prevYear = to.getMonth() === 0 ? to.getFullYear() - 1 : to.getFullYear();
-    days += daysInMonth(prevYear, prevMonth);
-  }
-  if (months < 0) {
-    years -= 1;
-    months += 12;
-  }
-  const totalDays = Math.max(0, daysBetween(from, to));
-  if (years < 0) {
-    return { years: 0, months: 0, weeks: 0, days: 0, totalDays: 0, totalWeeks: 0, totalMonths: 0 };
-  }
+  const zero = { years: 0, months: 0, weeks: 0, days: 0, totalDays: 0, totalWeeks: 0, totalMonths: 0 };
+  const totalDays = daysBetween(from, to);
+  if (totalDays <= 0) return zero;
+  const start = startOfDay(from);
+  const end = startOfDay(to);
+  let totalMonths = (end.getFullYear() - start.getFullYear()) * 12 + (end.getMonth() - start.getMonth());
+  if (daysBetween(addMonthsClamped(start, totalMonths), end) < 0) totalMonths -= 1;
+  totalMonths = Math.max(0, totalMonths);
+  const rest = Math.max(0, daysBetween(addMonthsClamped(start, totalMonths), end));
   return {
-    years,
-    months,
-    weeks: Math.floor(days / 7),
-    days: days % 7,
+    years: Math.floor(totalMonths / 12),
+    months: totalMonths % 12,
+    weeks: Math.floor(rest / 7),
+    days: rest % 7,
     totalDays,
     totalWeeks: Math.floor(totalDays / 7),
-    totalMonths: years * 12 + months,
+    totalMonths,
   };
 }
 
+/** Próximo aniversario. Si empezó un 29 de febrero, en años no bisiestos se celebra el 28. */
 export function nextAnniversary(from: Date, now: Date): { date: Date; daysLeft: number; years: number } {
   const today = startOfDay(now);
+  const on = (year: number) => new Date(year, from.getMonth(), Math.min(from.getDate(), daysInMonth(year, from.getMonth())));
   let year = today.getFullYear();
-  let candidate = new Date(year, from.getMonth(), from.getDate());
+  let candidate = on(year);
   if (candidate < today) {
     year += 1;
-    candidate = new Date(year, from.getMonth(), from.getDate());
+    candidate = on(year);
   }
   return { date: candidate, daysLeft: daysBetween(today, candidate), years: year - from.getFullYear() };
 }

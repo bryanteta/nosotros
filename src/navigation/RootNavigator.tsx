@@ -14,6 +14,7 @@ import { useCouple } from '../context/CoupleContext';
 import { useTheme } from '../context/ThemeContext';
 import LinkPartnerScreen from '../screens/LinkPartnerScreen';
 import LoginScreen from '../screens/LoginScreen';
+import ChatScreen from '../screens/ChatScreen';
 import SettingsScreen from '../screens/SettingsScreen';
 import SetupScreen from '../screens/SetupScreen';
 import SplashScreen from '../screens/SplashScreen';
@@ -23,9 +24,12 @@ import type { MainTabParamList, RootStackParamList } from './types';
 const Stack = createNativeStackNavigator<RootStackParamList>();
 const navigationRef = createNavigationContainerRef<RootStackParamList>();
 
-/** A qué pestaña lleva cada tipo de notificación */
-function tabForPush(data: unknown): keyof MainTabParamList {
+type PushTarget = keyof MainTabParamList | 'Chat';
+
+/** A qué pantalla lleva cada tipo de notificación */
+function tabForPush(data: unknown): PushTarget {
   const kind = (data as { kind?: string } | null)?.kind ?? '';
+  if (kind === 'chat') return 'Chat';
   if (kind === 'photo') return 'Photos';
   if (kind === 'mood') return 'Mood';
   if (kind === 'poke') return 'Pokes';
@@ -66,7 +70,7 @@ export default function RootNavigator() {
 
   // Tocar una notificación abre la pestaña que corresponde. Si la app aún está
   // arrancando, se guarda y se abre en cuanto se llega a la pantalla principal.
-  const pendingTab = useRef<keyof MainTabParamList | null>(null);
+  const pendingTab = useRef<PushTarget | null>(null);
   const stageRef = useRef(stage);
   stageRef.current = stage;
 
@@ -74,7 +78,8 @@ export default function RootNavigator() {
     const tab = pendingTab.current;
     if (!tab || stageRef.current !== 'main' || !navigationRef.isReady()) return;
     pendingTab.current = null;
-    navigationRef.navigate('Main', { screen: tab });
+    if (tab === 'Chat') navigationRef.navigate('Chat');
+    else navigationRef.navigate('Main', { screen: tab });
   };
 
   useEffect(() => {
@@ -107,6 +112,7 @@ export default function RootNavigator() {
           <>
             <Stack.Screen name="Main" component={MainTabs} />
             <Stack.Screen name="Settings" component={SettingsScreen} options={{ animation: 'slide_from_right' }} />
+            <Stack.Screen name="Chat" component={ChatScreen} options={{ animation: 'slide_from_right' }} />
           </>
         )}
       </Stack.Navigator>

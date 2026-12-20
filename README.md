@@ -1,83 +1,88 @@
 # Nosotros 💞
 
-App móvil para parejas (iOS y Android): estado de ánimo en tiempo real, calendario compartido, toques rápidos con vibración y fotos instantáneas.
+App privada para parejas (Android e iOS): chat privado, estado de ánimo en tiempo real, calendario compartido, toques con vibración, fotos instantáneas, "Llegué a casa" y "Estoy afuera" (alarma).
 
-**Stack:** Expo SDK 54 · React Native 0.81 · TypeScript estricto · React Navigation 7 · NativeWind 4 · Reanimated 4 · Firebase (Auth, Firestore) — plan gratuito Spark, sin tarjeta · Expo Notifications.
+**Stack:** Expo SDK 54 · React Native 0.81 · TypeScript estricto · React Navigation 7 · NativeWind 4 · Reanimated 4 · **Supabase** (Auth con Google, Postgres con RLS, Realtime) · Firebase (solo importación antigua y copia diaria) · Cloudinary (fotos de la galería) · Expo Notifications · módulo nativo propio `modules/nosotros-alarm` (Android).
+
+Todo funciona con planes gratuitos, sin tarjeta.
 
 ## Estructura
 
 ```
-App.tsx                      Proveedores + navegación + toast de toques
+App.tsx                         Proveedores, navegación, avisos globales
+index.ts                        Registra la tarea de alarma en segundo plano
+modules/nosotros-alarm/         Alarma nativa Android (MediaPlayer USAGE_ALARM + servicio en primer plano)
+supabase/
+  schema.sql                    Esquema base (perfiles, parejas, ánimo, calendario, fotos, toques)
+  migrations/20261220_001_chat.sql   Chat privado (tablas, RLS, funciones, push del servidor, realtime)
 src/
-  config/firebaseConfig.ts   ← pega aquí tus credenciales
-  services/firebase.ts       Inicialización y TODAS las operaciones con Firestore
-  services/notifications.ts  Permisos, token push y envío de push (Expo → FCM/APNs)
-  context/AuthContext.tsx    Google Sign-In + perfil del usuario en tiempo real
-  context/CoupleContext.tsx  Pareja, vinculación por código, perfil de la pareja, toques entrantes
-  context/ThemeContext.tsx   Modo claro/oscuro persistido en AsyncStorage
-  navigation/                Stack raíz (onboarding → tabs) + 5 pestañas con barra propia
-  screens/                   Login, Vinculación, Configuración inicial, Inicio, Ánimo,
-                             Calendario, Toques, Fotos, Ajustes
-  components/                UI base, avatar SVG con expresiones, bottom sheets, etc.
-  constants/ utils/ types/
-firestore.rules
+  config/                       Claves PÚBLICAS (Supabase publishable, Cloudinary, Firebase web)
+  services/db.ts                Operaciones de la app con Supabase
+  services/chat.ts              Operaciones del chat (mensajes, reacciones, leídos, realtime)
+  services/chatLogic.ts         Lógica pura del chat (con pruebas)
+  services/chatStorage.ts       Copia local: caché, cola de salida y borradores
+  services/legacy.ts            Importación desde Firebase y copia diaria
+  services/notifications.ts     Canales, permisos y envío de push
+  hooks/useChat.ts              Estado de la conversación
+  hooks/useChatUnread.tsx       Contador de no leídos + confirmación de "entregado"
+  context/                      Auth, pareja, tema
+  navigation/                   Stack raíz (Inicio, Ajustes, Chat) + 5 pestañas
+  screens/  components/  components/chat/  constants/  utils/  types/
+  __tests__/                    Pruebas Jest
 ```
 
 ## Puesta en marcha
 
-### 1. Firebase
-1. Crea un proyecto en <https://console.firebase.google.com>.
-2. **Authentication → Método de acceso → Google:** actívalo.
-3. **Firestore Database:** créala (modo producción). No hace falta Storage.
-4. **Configuración del proyecto → Tus apps → Agregar app web.** Copia el objeto de configuración en `src/config/firebaseConfig.ts`.
-5. Publica las reglas de seguridad:
-   ```bash
-   npm i -g firebase-tools
-   firebase login
-   firebase use --add        # elige tu proyecto
-   firebase deploy --only firestore:rules
-   ```
-   No hace falta crear índices compuestos: todas las consultas usan índices simples.
+### Supabase
+1. En el **SQL Editor** del proyecto ejecuta, en orden:
+   1. `supabase/schema.sql`
+   2. `supabase/migrations/20261220_001_chat.sql`
 
-### 2. Google Sign-In (IDs de cliente OAuth)
-En Google Cloud Console (mismo proyecto) → *APIs y servicios → Credenciales*:
-- **Web client** (lo crea Firebase al activar Google): su ID va en `webClientId`.
-- **iOS:** crea un ID de cliente OAuth tipo iOS con el bundle id `com.nosotros.app` → `iosClientId`.
-- **Android:** crea uno tipo Android con el paquete `com.nosotros.app` y la huella SHA-1 de tu build
-  (`eas credentials` la muestra) → `androidClientId`.
+   Ambos son idempotentes: se pueden volver a ejecutar sin perder datos.
+2. **Authentication → Providers → Google:** activado con el Web Client ID y el Android Client ID ("Skip nonce checks" activado).
+3. **Realtime → Settings:** deja permitido el acceso a canales privados (lo usa "escribiendo…").
+4. La app solo usa la clave **publishable** (`src/config/supabase.ts`). Nunca pongas la `service_role` en la app.
 
-Si cambias el bundle id/paquete en `app.json`, usa el mismo valor en los clientes OAuth.
+### Notificaciones
+- Las de toques, ánimo, etc. se envían desde la app con el servicio de Expo.
+- **Las del chat las envía el servidor:** el trigger `chat_notify` usa `pg_net` y llama a Expo. El token de push de la pareja nunca sale de la base de datos, y el servidor respeta las preferencias, el silencio y si el chat está abierto.
+- **Android:** la clave FCM v1 debe estar subida en expo.dev → Credentials.
 
-### 3. Notificaciones push
-Las push usan el servicio de Expo (que entrega vía FCM en Android y APNs en iOS):
+### Desarrollo
 ```bash
-npm i -g eas-cli
-eas login
-eas init          # rellena extra.eas.projectId en app.json
+npm ci
+npm run typecheck
+npm test
+npx expo-doctor
+npm start            # con un development build (Google Sign-In no funciona en Expo Go)
 ```
-- **Android:** sube la clave de cuenta de servicio de FCM v1 con `eas credentials` (Android → Push Notifications).
-- **iOS:** `eas credentials` genera la clave APNs automáticamente.
 
-### 4. Ejecutar
-Google Sign-In, cámara y push **no funcionan en Expo Go**: usa un *development build*.
+### APK de prueba (local, sin EAS)
 ```bash
-npm install
-npx expo install --fix         # alinea versiones con el SDK
-eas build --profile development --platform android   # o ios
-npm start                      # abre el dev build en el teléfono
+node scripts/build-apk.js        # deja el APK en apk/
 ```
-Alternativa local (con Android Studio / Xcode): `npx expo run:android` o `npx expo run:ios`.
+Requisitos:
+- Android SDK + JDK 17.
+- `credentials.json` y `credentials/` en la raíz. Contienen la llave de firma, **no están en git** y deben guardarse aparte: sin esa llave no se puede actualizar la app instalada.
 
-## Cómo funciona
+### Actualización por aire (OTA)
+```bash
+eas update --channel preview --platform android --message "..."
+```
+Solo para cambios de JavaScript. Los cambios nativos (módulos o permisos nuevos) requieren un APK nuevo.
 
-- **Vinculación:** cada persona sin pareja tiene un documento `couples/{id}` "pendiente" con un código de 6 caracteres. Cuando la otra persona ingresa el código, una transacción ocupa `user2Id` y fija su `coupleId`; el creador lo ve en tiempo real y fija el suyo. Con uno de los dos códigos basta.
-- **Configuración inicial:** tras vincularse, cada uno elige su avatar; la fecha de aniversario es compartida (si la pareja ya la puso, aparece precargada).
-- **Avatar dinámico:** personajes SVG originales (`components/Avatar.tsx`) con 6 expresiones, una por estado de ánimo. Inicio muestra el de tu pareja y cambia en cuanto actualiza su estado.
-- **Toques:** tocar el avatar en Inicio, los botones de la pestaña Toques o el mensaje personalizado crean un documento en `pokes` y mandan una push. Con la app abierta, el receptor ve un toast y siente vibración; el **zumbido** usa un canal Android de vibración intensa y una ráfaga háptica.
-- **Calendario:** el registro se guarda en `calendar_events` y aparece al instante para ambos. Mantén presionado un registro para eliminarlo.
-- **Fotos:** se comprimen (720 px, JPEG) y se guardan dentro de Firestore como base64 (sin Storage ni plan de pago); el feed se actualiza en tiempo real.
-- **Desvincular:** borra el documento de pareja; el teléfono de la otra persona lo detecta y vuelve a la pantalla de vinculación.
+## Chat: cómo funciona
+- **Privacidad:** cada mensaje pertenece a la pareja (`couple_id`).
+  - Las políticas RLS solo dejan leer y escribir a los dos miembros actuales, y el servidor fija la hora y valida remitente y respuestas.
+  - Al desvincularse, la pareja se borra y con ella el chat. Una pareja nueva empieza de cero.
+- **Cifrado:** el tráfico va cifrado (HTTPS/WSS) y en el servidor lo protege RLS. **No hay cifrado de extremo a extremo** (ver ROADMAP).
+- **Envío:**
+  - Cada mensaje tiene un id generado en el teléfono (`client_message_id`, único por remitente), así que los reintentos nunca duplican.
+  - Sin conexión, el mensaje queda en una cola guardada en el teléfono y se envía solo al volver la red.
+- **Entregado / leído:** una sola fila por persona (`chat_read_state`) con hasta qué hora recibió y leyó. "Entregado" se marca cuando el teléfono de la pareja descarga el mensaje; "Leído", cuando abre el chat.
+- **Escribiendo… / En el chat:** canal privado `chat:<pareja>` con Broadcast y Presence. No escribe en la base de datos.
+- **Editar** (15 min) y **eliminar para ambos** solo mediante funciones del servidor que validan autor y tiempo.
 
-## Limitaciones conocidas
-- El *widget* de pantalla de inicio del teléfono (estilo Locket) requiere código nativo (WidgetKit / App Widgets) y no está incluido; las fotos sí se ven dentro de la app.
-- El envío de push se hace desde el cliente con el token de Expo de la pareja. Para producción a gran escala conviene moverlo a una Cloud Function que escuche `pokes`, `mood_history` e `instant_photos`.
+## Documentos
+- [CHANGELOG.md](CHANGELOG.md): qué cambió.
+- [ROADMAP.md](ROADMAP.md): qué falta, por fases.

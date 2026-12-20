@@ -7,6 +7,7 @@ export type RootStackParamList = {
   Setup: undefined;
   Main: NavigatorScreenParams<MainTabParamList> | undefined;
   Settings: undefined;
+  Chat: undefined;
 };
 
 export type MainTabParamList = {

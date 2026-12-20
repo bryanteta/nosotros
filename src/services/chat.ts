@@ -1,0 +1,432 @@
+/**
+ * Acceso a Supabase para el chat. La seguridad real está en RLS y en las
+ * funciones de supabase/migrations/20261220_001_chat.sql: aquí solo se llama.
+ */
+import type { RealtimeChannel } from '@supabase/supabase-js';
+import type {
+  ChatMessage,
+  ChatOutboxItem,
+  ChatPreferences,
+  ChatReactionsMap,
+  ChatReadState,
+} from '../types/chat';
+import { CHAT_PAGE_SIZE, DEFAULT_CHAT_PREFERENCES } from '../types/chat';
+import { supabase } from './supabase';
+
+type Row = Record<string, any>;
+export type Unsubscribe = () => void;
+
+const MS = (iso: string | null | undefined) => (iso ? Date.parse(iso) : null);
+const ISO = (ms: number) => new Date(ms).toISOString();
+
+/** Error del servidor que no se arregla reintentando (permiso, validación…). */
+export class ChatRejectedError extends Error {}
+
+function fail(error: { message: string; code?: string } | null, scope: string): never {
+  const msg = error?.message ?? 'Error desconocido';
+  // Los errores de red de fetch no traen código de Postgres
+  if (error?.code && !/^(PGRST00|08)/.test(error.code)) throw new ChatRejectedError(translate(msg));
+  throw new Error(`${scope}: ${msg}`);
+}
+
+function translate(msg: string): string {
+  if (/row-level security|permission denied/i.test(msg)) return 'No tienes permiso para esto. ¿Sigues vinculado con tu pareja?';
+  if (/chat_body_present|violates check/i.test(msg)) return 'El mensaje no es válido.';
+  return msg;
+}
+
+export const toMessage = (r: Row): ChatMessage => ({
+  id: r.id,
+  clientId: r.client_message_id,
+  coupleId: r.couple_id,
+  senderId: r.sender_id,
+  type: r.message_type,
+  body: r.body,
+  replyToId: r.reply_to_id,
+  createdAt: MS(r.created_at) ?? 0,
+  editedAt: MS(r.edited_at),
+  deletedAt: MS(r.deleted_at),
+  status: 'sent',
+});
+
+const MESSAGE_COLUMNS = 'id, client_message_id, couple_id, sender_id, message_type, body, reply_to_id, created_at, edited_at, deleted_at';
+
+// ─── Mensajes ───────────────────────────────────────────────────────────────
+
+/** Página de mensajes más nuevos primero. `before` = el más antiguo que ya tengo. */
+export async function fetchPage(coupleId: string, before?: ChatMessage | null): Promise<ChatMessage[]> {
+  let q = supabase
+    .from('chat_messages')
+    .select(MESSAGE_COLUMNS)
+    .eq('couple_id', coupleId)
+    .order('created_at', { ascending: false })
+    .order('id', { ascending: false })
+    .limit(CHAT_PAGE_SIZE);
+  if (before) {
+    // Cursor (created_at, id): sin saltos ni repetidos aunque dos mensajes compartan hora
+    const at = ISO(before.createdAt);
+    q = q.or(`created_at.lt.${at},and(created_at.eq.${at},id.lt.${before.id})`);
+  }
+  const { data, error } = await q;
+  if (error) fail(error, 'cargar mensajes');
+  return (data ?? []).map(toMessage);
+}
+
+/** Lo que llegó o cambió desde `sinceMs` (tras una reconexión). */
+export async function fetchChangedSince(coupleId: string, sinceMs: number): Promise<ChatMessage[]> {
+  const { data, error } = await supabase
+    .from('chat_messages')
+    .select(MESSAGE_COLUMNS)
+    .eq('couple_id', coupleId)
+    .gte('updated_at', ISO(sinceMs - 5_000))
+    .order('created_at', { ascending: false })
+    .limit(500);
+  if (error) fail(error, 'sincronizar');
+  return (data ?? []).map(toMessage);
+}
+
+export async function fetchMessage(id: string): Promise<ChatMessage | null> {
+  const { data, error } = await supabase.from('chat_messages').select(MESSAGE_COLUMNS).eq('id', id).maybeSingle();
+  if (error) fail(error, 'cargar mensaje');
+  return data ? toMessage(data) : null;
+}
+
+/** Envía un mensaje de la cola. Si ya se había guardado (reintento), devuelve el existente. */
+export async function insertMessage(o: ChatOutboxItem): Promise<ChatMessage> {
+  const { data, error } = await supabase
+    .from('chat_messages')
+    .insert({
+      client_message_id: o.clientId,
+      couple_id: o.coupleId,
+      sender_id: o.senderId,
+      message_type: 'text',
+      body: o.body,
+      reply_to_id: o.replyToId,
+    })
+    .select(MESSAGE_COLUMNS)
+    .single();
+  if (!error && data) return toMessage(data);
+  if (error?.code === '23505') {
+    const existing = await supabase
+      .from('chat_messages')
+      .select(MESSAGE_COLUMNS)
+      .eq('sender_id', o.senderId)
+      .eq('client_message_id', o.clientId)
+      .maybeSingle();
+    if (existing.data) return toMessage(existing.data);
+  }
+  // La respuesta citaba un mensaje que ya no existe: se manda sin la cita
+  if (error && /respuesta no pertenece/i.test(error.message) && o.replyToId) {
+    return insertMessage({ ...o, replyToId: null });
+  }
+  fail(error, 'enviar');
+}
+
+export async function editMessage(id: string, body: string): Promise<void> {
+  const { error } = await supabase.rpc('chat_edit_message', { message_id: id, new_body: body });
+  if (error) fail(error, 'editar');
+}
+
+export async function deleteForBoth(id: string): Promise<void> {
+  const { error } = await supabase.rpc('chat_delete_message', { message_id: id });
+  if (error) fail(error, 'eliminar');
+}
+
+export async function hideForMe(uid: string, id: string): Promise<void> {
+  const { error } = await supabase.from('chat_hidden_messages').insert({ user_id: uid, message_id: id });
+  if (error && error.code !== '23505') fail(error, 'ocultar');
+}
+
+export async function fetchHiddenIds(uid: string): Promise<Set<string>> {
+  const { data, error } = await supabase.from('chat_hidden_messages').select('message_id').eq('user_id', uid);
+  if (error) fail(error, 'ocultos');
+  return new Set((data ?? []).map((r: Row) => r.message_id as string));
+}
+
+export async function fetchFavoriteIds(uid: string): Promise<Set<string>> {
+  const { data, error } = await supabase.from('chat_favorites').select('message_id').eq('user_id', uid);
+  if (error) fail(error, 'favoritos');
+  return new Set((data ?? []).map((r: Row) => r.message_id as string));
+}
+
+export async function setFavorite(uid: string, id: string, on: boolean): Promise<void> {
+  const { error } = on
+    ? await supabase.from('chat_favorites').insert({ user_id: uid, message_id: id })
+    : await supabase.from('chat_favorites').delete().eq('user_id', uid).eq('message_id', id);
+  if (error && error.code !== '23505') fail(error, 'favorito');
+}
+
+/** Busca texto en la conversación (respeta eliminados y ocultos; RLS respeta la pareja). */
+export async function searchMessages(coupleId: string, query: string, ids?: string[]): Promise<ChatMessage[]> {
+  let q = supabase
+    .from('chat_messages')
+    .select(MESSAGE_COLUMNS)
+    .eq('couple_id', coupleId)
+    .is('deleted_at', null)
+    .order('created_at', { ascending: false })
+    .limit(60);
+  const text = query.trim().replace(/[%_\\,()]/g, ' ');
+  if (text) q = q.ilike('body', `%${text}%`);
+  if (ids) {
+    if (!ids.length) return [];
+    q = q.in('id', ids.slice(0, 300));
+  }
+  const { data, error } = await q;
+  if (error) fail(error, 'buscar');
+  return (data ?? []).map(toMessage);
+}
+
+// ─── Reacciones ─────────────────────────────────────────────────────────────
+
+export async function fetchReactions(coupleId: string, messageIds: string[]): Promise<ChatReactionsMap> {
+  const ids = messageIds.filter((id) => !id.startsWith('local:'));
+  const map: ChatReactionsMap = {};
+  if (!ids.length) return map;
+  const { data, error } = await supabase
+    .from('chat_reactions')
+    .select('message_id, user_id, emoji')
+    .eq('couple_id', coupleId)
+    .in('message_id', ids)
+    .not('emoji', 'is', null);
+  if (error) fail(error, 'reacciones');
+  for (const r of data ?? []) {
+    (map[r.message_id] ??= {})[r.user_id] = r.emoji;
+  }
+  return map;
+}
+
+/** Pone, cambia o quita (emoji null) MI reacción. Nunca toca la de la pareja. */
+export async function setReaction(coupleId: string, uid: string, messageId: string, emoji: string | null): Promise<void> {
+  const upd = await supabase
+    .from('chat_reactions')
+    .update({ emoji })
+    .eq('message_id', messageId)
+    .eq('user_id', uid)
+    .select('message_id');
+  if (upd.error) fail(upd.error, 'reaccionar');
+  if (upd.data?.length || emoji === null) return;
+  const ins = await supabase.from('chat_reactions').insert({ message_id: messageId, user_id: uid, couple_id: coupleId, emoji });
+  if (ins.error?.code === '23505') return setReaction(coupleId, uid, messageId, emoji);
+  if (ins.error) fail(ins.error, 'reaccionar');
+}
+
+// ─── Entregado / leído ──────────────────────────────────────────────────────
+
+const toReadState = (r: Row): ChatReadState => ({
+  userId: r.user_id,
+  lastReadAt: MS(r.last_read_at) ?? 0,
+  lastDeliveredAt: MS(r.last_delivered_at) ?? 0,
+});
+
+export async function fetchReadStates(coupleId: string): Promise<ChatReadState[]> {
+  const { data, error } = await supabase
+    .from('chat_read_state')
+    .select('user_id, last_read_at, last_delivered_at')
+    .eq('couple_id', coupleId);
+  if (error) fail(error, 'leídos');
+  return (data ?? []).map(toReadState);
+}
+
+/**
+ * Confirma hasta qué mensaje llegó / se leyó en ESTE teléfono.
+ * activeSeconds > 0 = el chat está abierto en pantalla (el servidor no manda push);
+ * 0 = se cerró; undefined = no cambia.
+ */
+export async function markChat(deliveredMs: number | null, readMs: number | null, activeSeconds?: number): Promise<void> {
+  const { error } = await supabase.rpc('chat_mark', {
+    delivered_until: deliveredMs ? ISO(deliveredMs) : null,
+    read_until: readMs ? ISO(readMs) : null,
+    active_seconds: activeSeconds ?? null,
+  });
+  if (error) throw new Error(`marcar: ${error.message}`);
+}
+
+export async function fetchUnreadCount(): Promise<number> {
+  const { data, error } = await supabase.rpc('chat_unread_count');
+  if (error) throw new Error(error.message);
+  return typeof data === 'number' ? data : 0;
+}
+
+/** Hora del último mensaje de la pareja que este teléfono ya descargó. */
+export async function latestPartnerMessageAt(coupleId: string, uid: string): Promise<number | null> {
+  const { data, error } = await supabase
+    .from('chat_messages')
+    .select('created_at')
+    .eq('couple_id', coupleId)
+    .neq('sender_id', uid)
+    .order('created_at', { ascending: false })
+    .limit(1);
+  if (error) throw new Error(error.message);
+  return MS(data?.[0]?.created_at);
+}
+
+// ─── Preferencias ───────────────────────────────────────────────────────────
+
+export async function fetchPreferences(uid: string): Promise<ChatPreferences> {
+  const { data, error } = await supabase.from('chat_preferences').select('*').eq('user_id', uid).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) return DEFAULT_CHAT_PREFERENCES;
+  const muted = data.muted_until === 'infinity' ? Infinity : MS(data.muted_until);
+  return {
+    notify: data.notify,
+    showPreview: data.show_preview,
+    sound: data.sound,
+    vibrate: data.vibrate,
+    mutedUntil: muted,
+  };
+}
+
+export async function savePreferences(uid: string, p: ChatPreferences): Promise<void> {
+  let timeZone = 'America/Mexico_City';
+  try {
+    timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || timeZone;
+  } catch {
+    // Hermes sin Intl completo: se queda la zona por defecto
+  }
+  const { error } = await supabase.from('chat_preferences').upsert({
+    user_id: uid,
+    notify: p.notify,
+    show_preview: p.showPreview,
+    sound: p.sound,
+    vibrate: p.vibrate,
+    muted_until: p.mutedUntil === null ? null : p.mutedUntil === Infinity ? 'infinity' : ISO(p.mutedUntil),
+    time_zone: timeZone,
+    updated_at: new Date().toISOString(),
+  });
+  if (error) throw new Error(translate(error.message));
+}
+
+// ─── Tiempo real ────────────────────────────────────────────────────────────
+
+let seq = 0;
+
+export interface ChatRealtimeHandlers {
+  onMessage: (m: ChatMessage) => void;
+  onReaction: (messageId: string, userId: string, emoji: string | null) => void;
+  onReadState: (s: ChatReadState) => void;
+  /** Conectado (también tras reconectar): hay que pedir lo que se perdió */
+  onConnected: () => void;
+  onDisconnected: () => void;
+}
+
+/** Una sola conexión para mensajes, reacciones y confirmaciones de la pareja. */
+export function subscribeChat(coupleId: string, h: ChatRealtimeHandlers): Unsubscribe {
+  seq += 1;
+  const filter = `couple_id=eq.${coupleId}`;
+  const channel = supabase
+    .channel(`chat-db-${coupleId}-${seq}`)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_messages', filter }, (p) => {
+      if (p.new && (p.new as Row).id) h.onMessage(toMessage(p.new as Row));
+    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_reactions', filter }, (p) => {
+      const r = p.new as Row;
+      if (r?.message_id) h.onReaction(r.message_id, r.user_id, r.emoji ?? null);
+    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_read_state', filter }, (p) => {
+      const r = p.new as Row;
+      if (r?.user_id) h.onReadState(toReadState(r));
+    })
+    .subscribe((status) => {
+      if (status === 'SUBSCRIBED') h.onConnected();
+      else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') h.onDisconnected();
+    });
+  return () => {
+    void supabase.removeChannel(channel);
+  };
+}
+
+export interface ChatRoom {
+  setTyping: (typing: boolean) => void;
+  leave: () => void;
+}
+
+/**
+ * Canal privado "chat:<pareja>" (autorizado por RLS en realtime.messages):
+ * "escribiendo…" por Broadcast y "en el chat" por Presence. No toca la base de datos.
+ */
+export function joinChatRoom(
+  coupleId: string,
+  uid: string,
+  onPartnerTyping: (typing: boolean) => void,
+  onPartnerHere: (here: boolean) => void,
+): ChatRoom {
+  let channel: RealtimeChannel | null = supabase.channel(`chat:${coupleId}`, {
+    config: { private: true, broadcast: { self: false }, presence: { key: uid } },
+  });
+  let joined = false;
+  channel
+    .on('broadcast', { event: 'typing' }, ({ payload }) => {
+      const p = payload as { uid?: string; typing?: boolean };
+      if (p?.uid && p.uid !== uid) onPartnerTyping(!!p.typing);
+    })
+    .on('presence', { event: 'sync' }, () => {
+      const state = channel?.presenceState() ?? {};
+      onPartnerHere(Object.keys(state).some((k) => k !== uid));
+    })
+    .subscribe(async (status) => {
+      if (status === 'SUBSCRIBED') {
+        joined = true;
+        await channel?.track({ at: Date.now() }).catch(() => undefined);
+      } else if (status !== 'CLOSED') {
+        joined = false;
+      }
+    });
+  return {
+    setTyping: (typing) => {
+      if (!channel || !joined) return;
+      void channel.send({ type: 'broadcast', event: 'typing', payload: { uid, typing } }).catch(() => undefined);
+    },
+    leave: () => {
+      if (!channel) return;
+      const c = channel;
+      channel = null;
+      if (joined) void c.send({ type: 'broadcast', event: 'typing', payload: { uid, typing: false } }).catch(() => undefined);
+      void c.untrack().catch(() => undefined);
+      void supabase.removeChannel(c);
+    },
+  };
+}
+
+/**
+ * Contador de no leídos para Inicio y, de paso, confirmación de "entregado":
+ * cuando este teléfono descarga el último mensaje de la pareja lo marca como recibido.
+ */
+export function subscribeUnread(coupleId: string, uid: string, onCount: (n: number) => void): Unsubscribe {
+  let alive = true;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let lastDelivered = 0;
+  const load = async () => {
+    try {
+      const [count, latest] = await Promise.all([fetchUnreadCount(), latestPartnerMessageAt(coupleId, uid)]);
+      if (!alive) return;
+      onCount(count);
+      if (latest && latest > lastDelivered) {
+        lastDelivered = latest;
+        await markChat(latest, null);
+      }
+    } catch (e) {
+      console.warn('[Nosotros] no leídos del chat:', (e as Error).message);
+    }
+  };
+  const schedule = () => {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(load, 250);
+  };
+  seq += 1;
+  const filter = `couple_id=eq.${coupleId}`;
+  const channel = supabase
+    .channel(`chat-unread-${coupleId}-${seq}`)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_messages', filter }, schedule)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_read_state', filter }, (p) => {
+      // Solo mis propias marcas cambian mi contador
+      if ((p.new as Row)?.user_id === uid) schedule();
+    })
+    .subscribe((status) => {
+      if (status === 'SUBSCRIBED') schedule();
+    });
+  return () => {
+    alive = false;
+    if (timer) clearTimeout(timer);
+    void supabase.removeChannel(channel);
+  };
+}

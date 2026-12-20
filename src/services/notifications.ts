@@ -16,6 +16,11 @@ export const CHANNEL_OUTSIDE = 'outside_alarm';
 export const CATEGORY_OUTSIDE = 'outside';
 export const ACTION_OUTSIDE_ACK = 'outside_ack';
 
+/** Mensajes del chat (los envía el servidor; ver supabase/migrations). */
+export const CHANNEL_CHAT = 'chat';
+export const CHANNEL_CHAT_VIBRATE = 'chat_vibrate';
+export const CHANNEL_CHAT_SILENT = 'chat_silent';
+
 export type PushChannel = 'default' | 'buzz' | 'arrived' | 'outside';
 const CHANNEL_IDS: Record<PushChannel, string> = {
   default: CHANNEL_DEFAULT,
@@ -28,6 +33,12 @@ const CHANNEL_IDS: Record<PushChannel, string> = {
  * Los toques que llegan con la app abierta se muestran con un toast propio
  * (ver PokeToast), así que el banner del sistema se omite para no duplicar.
  */
+let chatOnScreen = false;
+/** Con el chat abierto no se muestra el banner de un mensaje nuevo (ya se ve en pantalla). */
+export function setChatOnScreen(on: boolean): void {
+  chatOnScreen = on;
+}
+
 export function configureNotifications(): void {
   // Los canales (sobre todo el de alarma) deben existir antes de que llegue la primera push
   ensureAndroidChannels().catch(() => undefined);
@@ -35,7 +46,8 @@ export function configureNotifications(): void {
     handleNotification: async (notification) => {
       const data = notification.request.content.data as { kind?: string } | undefined;
       // Estos ya se muestran con un aviso propio dentro de la app
-      const handledInApp = ['poke', 'mood', 'photo', 'event_added', 'avatar'].includes(data?.kind ?? '');
+      const handledInApp =
+        ['poke', 'mood', 'photo', 'event_added', 'avatar'].includes(data?.kind ?? '') || (data?.kind === 'chat' && chatOnScreen);
       return {
         shouldShowBanner: !handledInApp,
         shouldShowList: !handledInApp,
@@ -82,6 +94,32 @@ export async function ensureAndroidChannels(): Promise<void> {
     enableVibrate: true,
     lightColor: '#E26D74',
     sound: 'default',
+  });
+  await Notifications.setNotificationChannelAsync(CHANNEL_CHAT, {
+    name: 'Mensajes',
+    description: 'Mensajes nuevos del chat',
+    importance: Notifications.AndroidImportance.HIGH,
+    vibrationPattern: [0, 180, 120, 180],
+    enableVibrate: true,
+    lightColor: '#E26D74',
+    sound: 'default',
+    lockscreenVisibility: Notifications.AndroidNotificationVisibility.PRIVATE,
+  });
+  await Notifications.setNotificationChannelAsync(CHANNEL_CHAT_VIBRATE, {
+    name: 'Mensajes (solo vibración)',
+    importance: Notifications.AndroidImportance.HIGH,
+    vibrationPattern: [0, 180, 120, 180],
+    enableVibrate: true,
+    sound: null,
+    lockscreenVisibility: Notifications.AndroidNotificationVisibility.PRIVATE,
+  });
+  await Notifications.setNotificationChannelAsync(CHANNEL_CHAT_SILENT, {
+    name: 'Mensajes (silencio)',
+    importance: Notifications.AndroidImportance.DEFAULT,
+    enableVibrate: false,
+    vibrationPattern: [0],
+    sound: null,
+    lockscreenVisibility: Notifications.AndroidNotificationVisibility.PRIVATE,
   });
   await Notifications.setNotificationChannelAsync(CHANNEL_ARRIVED, {
     name: 'Llegué a casa',

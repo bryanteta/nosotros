@@ -14,6 +14,7 @@ import { useAuth } from '../context/AuthContext';
 import { useCouple } from '../context/CoupleContext';
 import { useTheme } from '../context/ThemeContext';
 import { cloudinaryEnabled } from '../config/cloudinary';
+import { clearChatStorage } from '../services/chatStorage';
 import { migrateBase64Photos, notifyPartner, unlinkCouple, updateAnniversary, updateAvatar } from '../services/db';
 import { formatLongDate, tsToDate } from '../utils/date';
 import { firstName, formatInviteCode } from '../utils/format';
@@ -57,13 +58,16 @@ export default function SettingsScreen() {
     warning();
     Alert.alert(
       'Desvincular pareja',
-      `Se desconectarán tú y ${firstName(partner?.displayName)} y se borrará para los dos todo lo compartido: estados, calendario, toques y fotos. No se puede deshacer. ¿Continuar?`,
+      `Se desconectarán tú y ${firstName(partner?.displayName)} y se borrará para los dos todo lo compartido: estados, calendario, toques, fotos y el chat. No se puede deshacer. ¿Continuar?`,
       [
         { text: 'Cancelar', style: 'cancel' },
         {
           text: 'Desvincular',
           style: 'destructive',
-          onPress: () => unlinkCouple(userDoc.uid, couple.coupleId).catch((e: Error) => Alert.alert('Error', e.message)),
+          onPress: () =>
+            unlinkCouple(userDoc.uid, couple.coupleId)
+              .then(clearChatStorage)
+              .catch((e: Error) => Alert.alert('Error', e.message)),
         },
       ],
     );

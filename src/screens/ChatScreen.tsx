@@ -1,0 +1,605 @@
+import { Ionicons } from '@expo/vector-icons';
+import { useIsFocused, useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import * as Clipboard from 'expo-clipboard';
+import * as Notifications from 'expo-notifications';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  FlatList,
+  Keyboard,
+  KeyboardAvoidingView,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+  Platform,
+  Pressable,
+  Text,
+  type TextInput,
+  View,
+} from 'react-native';
+import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AvatarFace } from '../components/Avatar';
+import { BottomSheet } from '../components/BottomSheet';
+import { DateSeparator, TypingIndicator, UnreadSeparator } from '../components/chat/ChatParts';
+import { ChatSearchSheet } from '../components/chat/ChatSearchSheet';
+import { ChatSettingsSheet } from '../components/chat/ChatSettingsSheet';
+import { type MessageAction, MessageActions } from '../components/chat/MessageActions';
+import { MessageBubble, type QuotedMessage } from '../components/chat/MessageBubble';
+import { type ComposerContext, MessageInput } from '../components/chat/MessageInput';
+import { Button, Txt } from '../components/ui';
+import { useAuth } from '../context/AuthContext';
+import { useCouple } from '../context/CoupleContext';
+import { useTheme } from '../context/ThemeContext';
+import { useChat } from '../hooks/useChat';
+import type { RootStackParamList } from '../navigation/types';
+import { joinChatRoom, type ChatRoom } from '../services/chat';
+import { setChatOnScreen } from '../services/notifications';
+import { buildRows, canEdit, displayStatus, firstUnread, type ChatRow } from '../services/chatLogic';
+import { loadDraft, saveDraft } from '../services/chatStorage';
+import type { ChatMessage } from '../types/chat';
+import { firstName } from '../utils/format';
+import { success, tapLight } from '../utils/haptics';
+
+const TYPING_IDLE_MS = 3_000;
+const TYPING_THROTTLE_MS = 2_500;
+const TYPING_SHOW_MS = 6_000;
+
+async function clearChatNotifications() {
+  try {
+    const shown = await Notifications.getPresentedNotificationsAsync();
+    await Promise.all(
+      shown
+        .filter((n) => (n.request.content.data as { kind?: string } | undefined)?.kind === 'chat')
+        .map((n) => Notifications.dismissNotificationAsync(n.request.identifier)),
+    );
+  } catch {
+    // no es grave
+  }
+}
+
+export default function ChatScreen() {
+  const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const { userDoc } = useAuth();
+  const { couple, partner } = useCouple();
+  if (!userDoc || !couple) return null;
+  return <ChatView navigation={navigation} uid={userDoc.uid} coupleId={couple.coupleId} partner={partner} />;
+}
+
+function ChatView({
+  navigation,
+  uid,
+  coupleId,
+  partner,
+}: {
+  navigation: NativeStackNavigationProp<RootStackParamList>;
+  uid: string;
+  coupleId: string;
+  partner: ReturnType<typeof useCouple>['partner'];
+}) {
+  const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
+  const focused = useIsFocused();
+  const partnerName = firstName(partner?.displayName) || 'Tu pareja';
+
+  const chat = useChat({ coupleId, uid, partnerId: partner?.uid ?? null, focused });
+
+  // ─── Borrador ─────────────────────────────────────────────────────────────
+  const [text, setText] = useState('');
+  const draftLoaded = useRef(false);
+  useEffect(() => {
+    void loadDraft(uid, coupleId).then((d) => {
+      if (!draftLoaded.current && d) setText(d);
+      draftLoaded.current = true;
+    });
+  }, [uid, coupleId]);
+
+  const [composer, setComposer] = useState<{ kind: 'reply' | 'edit'; message: ChatMessage } | null>(null);
+  useEffect(() => {
+    if (composer?.kind === 'edit') return; // al editar no se pisa el borrador
+    const t = setTimeout(() => void saveDraft(uid, coupleId, text), 500);
+    return () => clearTimeout(t);
+  }, [text, uid, coupleId, composer]);
+
+  // ─── Escribiendo / en el chat ─────────────────────────────────────────────
+  const [partnerTyping, setPartnerTyping] = useState(false);
+  const [partnerHere, setPartnerHere] = useState(false);
+  const room = useRef<ChatRoom | null>(null);
+  const typingHide = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => {
+    if (!focused) return;
+    const r = joinChatRoom(
+      coupleId,
+      uid,
+      (typing) => {
+        setPartnerTyping(typing);
+        if (typingHide.current) clearTimeout(typingHide.current);
+        // Si se pierde el "dejó de escribir", se apaga solo
+        if (typing) typingHide.current = setTimeout(() => setPartnerTyping(false), TYPING_SHOW_MS);
+      },
+      setPartnerHere,
+    );
+    room.current = r;
+    return () => {
+      r.leave();
+      room.current = null;
+      setPartnerTyping(false);
+      setPartnerHere(false);
+      if (typingHide.current) clearTimeout(typingHide.current);
+    };
+  }, [focused, coupleId, uid]);
+
+  const lastTypingSent = useRef(0);
+  const typingIdle = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const stopTyping = useCallback(() => {
+    if (typingIdle.current) clearTimeout(typingIdle.current);
+    if (lastTypingSent.current) {
+      lastTypingSent.current = 0;
+      room.current?.setTyping(false);
+    }
+  }, []);
+  const onChangeText = (t: string) => {
+    setText(t);
+    if (composer?.kind === 'edit') return;
+    if (!t.trim()) {
+      stopTyping();
+      return;
+    }
+    const now = Date.now();
+    if (now - lastTypingSent.current > TYPING_THROTTLE_MS) {
+      lastTypingSent.current = now;
+      room.current?.setTyping(true);
+    }
+    if (typingIdle.current) clearTimeout(typingIdle.current);
+    typingIdle.current = setTimeout(stopTyping, TYPING_IDLE_MS);
+  };
+  useEffect(() => () => stopTyping(), [stopTyping]);
+
+  useEffect(() => {
+    setChatOnScreen(focused);
+    return () => setChatOnScreen(false);
+  }, [focused]);
+
+  // Notificaciones del chat ya vistas
+  useEffect(() => {
+    if (focused) void clearChatNotifications();
+  }, [focused, chat.messages.length]);
+
+  // ─── Filas ────────────────────────────────────────────────────────────────
+  // El separador "mensajes nuevos" se fija al abrir y no salta mientras lees
+  const [unreadMark, setUnreadMark] = useState<{ id: string | null; count: number } | null>(null);
+  useEffect(() => {
+    if (unreadMark || chat.loadingInitial || chat.openedReadAt === null) return;
+    setUnreadMark(firstUnread(chat.messages, uid, chat.openedReadAt));
+  }, [unreadMark, chat.loadingInitial, chat.openedReadAt, chat.messages, uid]);
+
+  const rows = useMemo(
+    () => buildRows(chat.messages, { firstUnreadId: unreadMark?.id, unreadCount: unreadMark?.count }),
+    [chat.messages, unreadMark],
+  );
+
+  // ─── Scroll ───────────────────────────────────────────────────────────────
+  const list = useRef<FlatList<ChatRow>>(null);
+  const [awayFromBottom, setAwayFromBottom] = useState(false);
+  const [newWhileAway, setNewWhileAway] = useState(0);
+  const newestId = useRef<string | null>(null);
+  useEffect(() => {
+    const newest = chat.messages[0];
+    if (!newest) return;
+    if (newestId.current && newest.id !== newestId.current && newest.senderId !== uid && awayFromBottom) {
+      setNewWhileAway((n) => n + 1);
+    }
+    newestId.current = newest.id;
+  }, [chat.messages, uid, awayFromBottom]);
+
+  const onScroll = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const away = e.nativeEvent.contentOffset.y > 350;
+    setAwayFromBottom((prev) => (prev === away ? prev : away));
+    if (!away) setNewWhileAway(0);
+  }, []);
+
+  const scrollToBottom = () => {
+    list.current?.scrollToOffset({ offset: 0, animated: true });
+    setNewWhileAway(0);
+  };
+
+  const [highlight, setHighlight] = useState<string | null>(null);
+  const rowsRef = useRef(rows);
+  rowsRef.current = rows;
+  const jumpTo = useCallback(
+    async (id: string) => {
+      const ok = await chat.ensureLoaded(id);
+      if (!ok) {
+        Alert.alert('No disponible', 'Ese mensaje ya no está en la conversación.');
+        return;
+      }
+      // Espera a que la lista tenga las filas nuevas
+      setTimeout(() => {
+        const index = rowsRef.current.findIndex((r) => r.kind === 'message' && r.message.id === id);
+        if (index < 0) return;
+        list.current?.scrollToIndex({ index, animated: true, viewPosition: 0.5 });
+        setHighlight(id);
+        setTimeout(() => setHighlight((h) => (h === id ? null : h)), 2200);
+      }, 120);
+    },
+    [chat],
+  );
+
+  // Abrir en el primer mensaje sin leer (si no está a la vista)
+  const openedAtUnread = useRef(false);
+  useEffect(() => {
+    if (openedAtUnread.current || !unreadMark) return;
+    openedAtUnread.current = true;
+    if (!unreadMark.id || unreadMark.count < 8) return;
+    const index = rows.findIndex((r) => r.kind === 'unread');
+    if (index > 0) setTimeout(() => list.current?.scrollToIndex({ index, animated: false, viewPosition: 0.9 }), 250);
+  }, [unreadMark, rows]);
+
+  // ─── Acciones ─────────────────────────────────────────────────────────────
+  const input = useRef<TextInput>(null);
+  const [selected, setSelected] = useState<ChatMessage | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchFavorites, setSearchFavorites] = useState(false);
+  const notHidden = useCallback((m: ChatMessage) => !chat.hidden.has(m.id), [chat.hidden]);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  const fail = (title: string) => (e: Error) => Alert.alert(title, e.message);
+
+  const startReply = useCallback((m: ChatMessage) => {
+    setComposer({ kind: 'reply', message: m });
+    setTimeout(() => input.current?.focus(), 50);
+  }, []);
+
+  const onSend = () => {
+    if (composer?.kind === 'edit') {
+      const target = composer.message;
+      const body = text;
+      setComposer(null);
+      void loadDraft(uid, coupleId).then(setText);
+      chat.edit(target.id, body).then(() => success()).catch(fail('No se pudo editar'));
+      return;
+    }
+    const err = chat.send(text, composer?.kind === 'reply' ? composer.message.id : null);
+    if (err) {
+      Alert.alert('Mensaje', err);
+      return;
+    }
+    void tapLight();
+    setText('');
+    void saveDraft(uid, coupleId, '');
+    setComposer(null);
+    stopTyping();
+    scrollToBottom();
+  };
+
+  const actionsFor = (m: ChatMessage): MessageAction[] => {
+    const close = () => setSelected(null);
+    const mine = m.senderId === uid;
+    const out: MessageAction[] = [];
+    if (m.status === 'failed' || m.status === 'pending') {
+      out.push({ key: 'retry', label: 'Reintentar ahora', icon: 'refresh', run: () => { close(); chat.retry(m.clientId); } });
+      out.push({ key: 'discard', label: 'Descartar', icon: 'trash-outline', danger: true, run: () => { close(); chat.discard(m.clientId); } });
+      return out;
+    }
+    if (m.status !== 'sent') return out;
+    if (!m.deletedAt) {
+      out.push({ key: 'reply', label: 'Responder', icon: 'arrow-undo-outline', run: () => { close(); startReply(m); } });
+      out.push({
+        key: 'copy',
+        label: 'Copiar texto',
+        icon: 'copy-outline',
+        run: () => {
+          close();
+          void Clipboard.setStringAsync(m.body ?? '').then(() => tapLight());
+        },
+      });
+      const fav = chat.favorites.has(m.id);
+      out.push({
+        key: 'fav',
+        label: fav ? 'Quitar de favoritos' : 'Favorito',
+        icon: fav ? 'star' : 'star-outline',
+        run: () => {
+          close();
+          chat.toggleFavorite(m.id).catch(fail('No se pudo guardar'));
+        },
+      });
+      if (canEdit(m, uid)) {
+        out.push({
+          key: 'edit',
+          label: 'Editar',
+          icon: 'create-outline',
+          run: () => {
+            close();
+            setComposer({ kind: 'edit', message: m });
+            setText(m.body ?? '');
+            setTimeout(() => input.current?.focus(), 50);
+          },
+        });
+      }
+    }
+    out.push({
+      key: 'hide',
+      label: 'Eliminar para mí',
+      icon: 'eye-off-outline',
+      danger: true,
+      run: () => {
+        close();
+        chat.removeForMe(m.id).catch(fail('No se pudo eliminar'));
+      },
+    });
+    if (mine && !m.deletedAt) {
+      out.push({
+        key: 'delete',
+        label: 'Eliminar para ambos',
+        icon: 'trash-outline',
+        danger: true,
+        run: () => {
+          close();
+          Alert.alert('¿Eliminar para ambos?', `${partnerName} verá "Este mensaje fue eliminado".`, [
+            { text: 'Cancelar', style: 'cancel' },
+            { text: 'Eliminar', style: 'destructive', onPress: () => chat.removeForBoth(m.id).catch(fail('No se pudo eliminar')) },
+          ]);
+        },
+      });
+    }
+    return out;
+  };
+
+  const onLongPress = useCallback((m: ChatMessage) => {
+    void tapLight();
+    Keyboard.dismiss();
+    setSelected(m);
+  }, []);
+  const onPressFailed = useCallback(
+    (m: ChatMessage) =>
+      Alert.alert('No se pudo enviar', m.error ?? 'Revisa tu conexión.', [
+        { text: 'Descartar', style: 'destructive', onPress: () => chat.discard(m.clientId) },
+        { text: 'Reintentar', onPress: () => chat.retry(m.clientId) },
+      ]),
+    [chat],
+  );
+  const onPressQuote = useCallback((m: ChatMessage) => m.replyToId && void jumpTo(m.replyToId), [jumpTo]);
+
+  const quoteFor = (m: ChatMessage): QuotedMessage | null => {
+    if (!m.replyToId) return null;
+    const q = chat.byId.get(m.replyToId);
+    if (!q) return { mine: false, senderName: '', body: null, deleted: false, missing: true };
+    return { mine: q.senderId === uid, senderName: partnerName, body: q.body, deleted: !!q.deletedAt, missing: false };
+  };
+
+  const composerContext: ComposerContext | null = composer
+    ? composer.kind === 'edit'
+      ? { kind: 'edit', title: 'Editando mensaje', body: composer.message.body ?? '' }
+      : {
+          kind: 'reply',
+          title: `Respondiendo a ${composer.message.senderId === uid ? 'ti' : partnerName}`,
+          body: composer.message.body ?? '',
+        }
+    : null;
+
+  const renderItem = ({ item }: { item: ChatRow }) => {
+    if (item.kind === 'day') return <DateSeparator label={item.label} />;
+    if (item.kind === 'unread') return <UnreadSeparator count={item.count} />;
+    const m = item.message;
+    const mine = m.senderId === uid;
+    return (
+      <MessageBubble
+        message={m}
+        mine={mine}
+        status={mine ? displayStatus(m, chat.partnerState) : null}
+        groupStart={item.groupStart}
+        groupEnd={item.groupEnd}
+        reactions={chat.reactions[m.id]}
+        quoted={quoteFor(m)}
+        favorite={chat.favorites.has(m.id)}
+        highlighted={highlight === m.id}
+        onLongPress={onLongPress}
+        onReply={startReply}
+        onPressQuote={onPressQuote}
+        onPressFailed={onPressFailed}
+        onPressReactions={onLongPress}
+      />
+    );
+  };
+
+  // ─── Encabezado ───────────────────────────────────────────────────────────
+  const statusLine = partnerTyping
+    ? 'escribiendo…'
+    : chat.connection === 'offline'
+      ? chat.pendingCount
+        ? `Sin conexión · ${chat.pendingCount} por enviar`
+        : 'Sin conexión'
+      : chat.pendingCount
+        ? 'Enviando…'
+        : partnerHere
+          ? 'En el chat'
+          : chat.connection === 'connecting'
+            ? 'Conectando…'
+            : '';
+
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
+  useEffect(() => {
+    const a = Keyboard.addListener('keyboardDidShow', () => setKeyboardOpen(true));
+    const b = Keyboard.addListener('keyboardDidHide', () => setKeyboardOpen(false));
+    return () => {
+      a.remove();
+      b.remove();
+    };
+  }, []);
+
+  const empty = !chat.loadingInitial && !chat.error && chat.messages.length === 0;
+
+  return (
+    <View className="flex-1 bg-paper dark:bg-paper-dark" style={{ paddingTop: insets.top }}>
+      <View className="flex-row items-center border-b border-line bg-card px-2 py-2 dark:border-line-dark dark:bg-card-dark">
+        <Pressable onPress={() => navigation.goBack()} hitSlop={8} accessibilityLabel="Volver" className="h-10 w-10 items-center justify-center rounded-full active:opacity-60">
+          <Ionicons name="chevron-back" size={26} color={colors.ink} />
+        </Pressable>
+        <View className="mr-3 h-10 w-10 overflow-hidden rounded-full bg-teal-soft dark:bg-teal-soft-dark">
+          <AvatarFace avatarId={partner?.avatarId} mood={partner?.currentMood} size={40} />
+        </View>
+        <View className="flex-1">
+          <Txt className="text-[17px] font-semibold" numberOfLines={1}>
+            {partnerName}
+          </Txt>
+          {statusLine ? (
+            <Text style={{ fontSize: 12, color: partnerTyping || partnerHere ? colors.teal : chat.connection === 'offline' ? colors.coral : colors.muted }} numberOfLines={1}>
+              {statusLine}
+            </Text>
+          ) : null}
+        </View>
+        <Pressable onPress={() => { setSearchFavorites(false); setSearchOpen(true); }} hitSlop={6} accessibilityLabel="Buscar en el chat" className="h-10 w-10 items-center justify-center rounded-full active:opacity-60">
+          <Ionicons name="search" size={21} color={colors.ink} />
+        </Pressable>
+        <Pressable onPress={() => setMenuOpen(true)} hitSlop={6} accessibilityLabel="Más opciones" className="h-10 w-10 items-center justify-center rounded-full active:opacity-60">
+          <Ionicons name="ellipsis-vertical" size={20} color={colors.ink} />
+        </Pressable>
+      </View>
+
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding" keyboardVerticalOffset={0}>
+        <View style={{ flex: 1 }}>
+          {chat.loadingInitial ? (
+            <View className="flex-1 items-center justify-center">
+              <ActivityIndicator color={colors.teal} />
+            </View>
+          ) : chat.error ? (
+            <View className="flex-1 items-center justify-center px-8">
+              <Txt className="mb-1 text-3xl">📡</Txt>
+              <Txt className="mb-4 text-center" tone="muted">
+                {chat.error}
+              </Txt>
+              <Button title="Reintentar" icon="refresh" variant="secondary" onPress={() => void chat.reload()} />
+            </View>
+          ) : empty ? (
+            <Pressable className="flex-1 items-center justify-center px-10" onPress={() => input.current?.focus()}>
+              <Txt className="mb-2 text-5xl">💌</Txt>
+              <Txt variant="title" className="mb-1 text-center">
+                Su rincón privado
+              </Txt>
+              <Txt tone="muted" className="text-center">
+                Solo {partnerName} y tú pueden leer esta conversación. Escríbele algo bonito.
+              </Txt>
+            </Pressable>
+          ) : (
+            <FlatList
+              ref={list}
+              data={rows}
+              inverted
+              keyExtractor={(r) => r.key}
+              renderItem={renderItem}
+              onScroll={onScroll}
+              scrollEventThrottle={64}
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="interactive"
+              onEndReached={() => void chat.loadOlder()}
+              onEndReachedThreshold={0.4}
+              initialNumToRender={24}
+              maxToRenderPerBatch={20}
+              windowSize={11}
+              removeClippedSubviews={Platform.OS === 'android'}
+              onScrollToIndexFailed={(info) => {
+                list.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: false });
+                setTimeout(() => list.current?.scrollToIndex({ index: info.index, animated: true, viewPosition: 0.5 }), 250);
+              }}
+              contentContainerStyle={{ paddingVertical: 10 }}
+              ListHeaderComponent={partnerTyping ? <TypingIndicator name={partnerName} /> : null}
+              ListFooterComponent={
+                chat.loadingOlder ? (
+                  <ActivityIndicator color={colors.teal} style={{ marginVertical: 12 }} />
+                ) : !chat.hasMore ? (
+                  <Txt variant="caption" tone="muted" className="my-4 text-center">
+                    🔒 Inicio de su conversación
+                  </Txt>
+                ) : null
+              }
+            />
+          )}
+
+          {awayFromBottom ? (
+            <Animated.View entering={FadeIn} exiting={FadeOut} style={{ position: 'absolute', right: 14, bottom: 12 }}>
+              <Pressable
+                onPress={scrollToBottom}
+                accessibilityLabel="Ir al último mensaje"
+                className="h-11 w-11 items-center justify-center rounded-full border border-line bg-card dark:border-line-dark dark:bg-card-dark"
+                style={{ elevation: 3, shadowColor: '#000', shadowOpacity: 0.12, shadowRadius: 6, shadowOffset: { width: 0, height: 2 } }}
+              >
+                <Ionicons name="chevron-down" size={22} color={colors.ink} />
+                {newWhileAway ? (
+                  <View className="absolute -top-1.5 -right-1 min-w-[20px] items-center rounded-full bg-coral px-1.5">
+                    <Text style={{ color: '#FFF', fontSize: 11, fontWeight: '700' }}>{newWhileAway}</Text>
+                  </View>
+                ) : null}
+              </Pressable>
+            </Animated.View>
+          ) : null}
+        </View>
+
+        <MessageInput
+          ref={input}
+          value={text}
+          onChangeText={onChangeText}
+          onSend={onSend}
+          context={composerContext}
+          onCancelContext={() => {
+            if (composer?.kind === 'edit') void loadDraft(uid, coupleId).then(setText);
+            setComposer(null);
+          }}
+          bottomInset={keyboardOpen ? 0 : insets.bottom}
+        />
+      </KeyboardAvoidingView>
+
+      <MessageActions
+        message={selected}
+        myReaction={selected ? chat.reactions[selected.id]?.[uid] ?? null : null}
+        actions={selected ? actionsFor(selected) : []}
+        onReact={(emoji) => {
+          const m = selected;
+          setSelected(null);
+          if (m) chat.react(m.id, emoji).catch(fail('No se pudo reaccionar'));
+        }}
+        onClose={() => setSelected(null)}
+      />
+
+      <BottomSheet visible={menuOpen} onClose={() => setMenuOpen(false)}>
+        {[
+          { label: 'Buscar en el chat', icon: 'search' as const, run: () => { setSearchFavorites(false); setSearchOpen(true); } },
+          { label: 'Mensajes favoritos', icon: 'star-outline' as const, run: () => { setSearchFavorites(true); setSearchOpen(true); } },
+          { label: 'Notificaciones del chat', icon: 'notifications-outline' as const, run: () => setSettingsOpen(true) },
+        ].map((o) => (
+          <Pressable
+            key={o.label}
+            onPress={() => {
+              setMenuOpen(false);
+              setTimeout(o.run, 250);
+            }}
+            className="flex-row items-center rounded-lg px-2 py-3.5 active:bg-paper dark:active:bg-paper-dark"
+          >
+            <Ionicons name={o.icon} size={20} color={colors.ink} />
+            <Text style={{ marginLeft: 14, fontSize: 16, color: colors.ink }}>{o.label}</Text>
+          </Pressable>
+        ))}
+        <Txt variant="caption" tone="muted" className="mt-2 px-2">
+          🔒 Los mensajes viajan cifrados (HTTPS) y solo ustedes dos pueden leerlos. No es cifrado de extremo a extremo.
+        </Txt>
+      </BottomSheet>
+
+      <ChatSearchSheet
+        visible={searchOpen}
+        coupleId={coupleId}
+        uid={uid}
+        partnerName={partnerName}
+        favorites={chat.favorites}
+        hiddenFilter={notHidden}
+        initialFavorites={searchFavorites}
+        onClose={() => setSearchOpen(false)}
+        onSelect={(m) => {
+          setSearchOpen(false);
+          setTimeout(() => void jumpTo(m.id), 300);
+        }}
+      />
+      <ChatSettingsSheet visible={settingsOpen} uid={uid} onClose={() => setSettingsOpen(false)} />
+    </View>
+  );
+}

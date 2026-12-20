@@ -9,6 +9,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import { googleAuthConfig } from '../config/firebaseConfig';
 import { type Unsubscribe, deleteMyAccount, savePushToken, subscribeUser } from '../services/db';
 import { copyLegacyProfile, signInLegacy, signOutLegacy } from '../services/legacy';
+import { clearChatStorage } from '../services/chatStorage';
 import { supabase } from '../services/supabase';
 import { registerForPushNotifications, registerIfAlreadyAllowed } from '../services/notifications';
 import type { UserDoc } from '../types';
@@ -135,6 +136,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const deleteAccount = useCallback(async () => {
     await deleteMyAccount();
+    await clearChatStorage();
     await GoogleSignin.signOut().catch(() => undefined);
     await supabase.auth.signOut().catch(() => undefined);
     await signOutLegacy();
@@ -146,6 +148,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // Este dispositivo deja de recibir notificaciones de la pareja
       await savePushToken(uid, '').catch(() => undefined);
     }
+    await clearChatStorage();
     await GoogleSignin.signOut().catch(() => undefined);
     await supabase.auth.signOut();
     await signOutLegacy();
