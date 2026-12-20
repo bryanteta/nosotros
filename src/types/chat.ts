@@ -1,6 +1,6 @@
 /** Tipos del chat privado de pareja. Las fechas van en milisegundos (UTC). */
 
-export type ChatMessageType = 'text' | 'image' | 'voice';
+export type ChatMessageType = 'text' | 'image' | 'video' | 'voice';
 
 /**
  * Estado local de un mensaje propio:
@@ -28,6 +28,7 @@ export interface ChatMessage {
   coupleId: string;
   senderId: string;
   type: ChatMessageType;
+  media?: import('../services/chatMedia').Media;
   body: string | null;
   replyToId: string | null;
   createdAt: number;
@@ -46,6 +47,7 @@ export interface ChatOutboxItem {
   replyToId: string | null;
   createdAt: number;
   attempts: number;
+  media?: import('../services/chatMedia').Media;
   error?: string;
   /** true cuando el servidor lo rechazó por un motivo que no se arregla reintentando solo */
   failed?: boolean;

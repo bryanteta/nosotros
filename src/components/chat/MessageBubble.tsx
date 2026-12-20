@@ -35,6 +35,9 @@ interface Props {
   onPressReactions: (m: ChatMessage) => void;
 }
 
+import { Attachment } from './MediaView';
+import { StyleContext, gestures } from './ChatTools';
+
 function MessageBubbleBase(props: Props) {
   const { message: m, mine, status, groupStart, groupEnd, reactions, quoted, favorite, highlighted } = props;
   const { colors, isDark } = useTheme();
@@ -83,7 +86,8 @@ function MessageBubbleBase(props: Props) {
   const reactionList = reactions ? Object.values(reactions) : [];
   const textColor = mine ? '#FFFFFF' : colors.ink;
   const metaColor = mine ? 'rgba(255,255,255,0.78)' : colors.muted;
-  const bubbleBg = mine ? (isDark ? '#3C807E' : colors.teal) : colors.card;
+  const style = React.useContext(StyleContext);
+  const bubbleBg = mine ? style.color : colors.card;
 
   const radius = {
     borderTopLeftRadius: !mine && !groupStart ? 6 : 18,
@@ -165,13 +169,16 @@ function MessageBubbleBase(props: Props) {
             </Pressable>
           ) : null}
 
+          {!deleted && m.media && m.status === 'sent' && <Attachment media={m.media}/>}
+          {!deleted && m.type==='text' && gestures.includes(m.body || '') &&
+            <Text style={{fontSize:40,textAlign:'center'}}>{m.body?.split(' ')[0]}</Text>}
           {deleted ? (
             <View className="flex-row items-center">
               <Ionicons name="ban-outline" size={14} color={colors.muted} />
               <Text style={{ color: colors.muted, fontStyle: 'italic', fontSize: 14, marginLeft: 6 }}>Este mensaje fue eliminado</Text>
             </View>
           ) : (
-            <Text style={{ color: textColor, fontSize: 15.5, lineHeight: 21 }}>
+            <Text style={{ color: textColor, fontSize: style.size, lineHeight: style.size + 6 }}>
               {splitLinks(m.body ?? '').map((part, i) =>
                 part.url ? (
                   <Text

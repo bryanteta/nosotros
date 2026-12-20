@@ -3,7 +3,7 @@
     "name": "Nosotros",
     "slug": "nosotros",
     "scheme": "nosotros",
-    "version": "1.2.0",
+    "version": "1.3.0",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
@@ -37,11 +37,13 @@
       "googleServicesFile": "./google-services.json"
     },
     "plugins": [
+      ["expo-audio", {"microphonePermission":"Graba notas de voz para tu pareja y audio en videos."}],
+      "expo-video",
       [
         "expo-camera",
         {
           "cameraPermission": "Nosotros usa la cámara para enviar fotos instantáneas a tu pareja.",
-          "recordAudioAndroid": false
+          "recordAudioAndroid": true
         }
       ],
       [

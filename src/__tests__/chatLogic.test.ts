@@ -126,3 +126,21 @@ describe('enlaces', () => {
     expect(parts.map((p) => p.text).join('')).toBe('mira https://ejemplo.com/a?b=1. y www.test.mx!');
   });
 });
+
+describe('Adjuntos en la cola', () => {
+  for (const type of ['image', 'video', 'voice'] as const) {
+    test(type + ' conserva su ruta privada al reintentar y no se duplica al confirmar', () => {
+      const item: ChatOutboxItem = {
+        clientId: newClientId(), coupleId: 'k', senderId: ME, createdAt: 123,
+        body: 'Un detalle', attempts: 1, replyToId: null,
+        media: { type, path: 'k/me/file', duration: 12 },
+      };
+      const local = outboxToMessage(item, true);
+      expect(local.type).toBe(type);
+      expect(local.media).toEqual(item.media);
+      const saved = msg({ ...local, id: 'real', status: 'sent' });
+      expect(mergeMessages([local], [saved])).toEqual([saved]);
+      expect(canEdit(saved, ME, 130)).toBe(false);
+    });
+  }
+});

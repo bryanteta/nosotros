@@ -277,11 +277,12 @@ export function useChat(params: { coupleId: string; uid: string; partnerId: stri
 
   // ─── Acciones ─────────────────────────────────────────────────────────────
   const send = useCallback(
-    (raw: string, replyToId: string | null): string | null => {
+    (raw: string, replyToId: string | null, attachment?: {clientId: string; media: import('../services/chatMedia').Media}): string | null => {
       const { body, error: invalid } = validateBody(raw);
       if (invalid) return invalid;
       const item: ChatOutboxItem = {
-        clientId: newClientId(),
+        clientId: attachment?.clientId ?? newClientId(),
+        media: attachment?.media,
         coupleId,
         senderId: uid,
         body,

@@ -11,6 +11,7 @@ export interface ComposerContext {
 }
 
 interface Props {
+  extras?: React.ReactNode;
   value: string;
   onChangeText: (t: string) => void;
   onSend: () => void;
@@ -21,7 +22,7 @@ interface Props {
 
 /** Barra de escritura: multilínea con altura dinámica, respuesta/edición y enviar. */
 export const MessageInput = forwardRef<TextInput, Props>(function MessageInput(
-  { value, onChangeText, onSend, context, onCancelContext, bottomInset },
+  { extras, value, onChangeText, onSend, context, onCancelContext, bottomInset },
   ref,
 ) {
   const { colors } = useTheme();
@@ -55,6 +56,7 @@ export const MessageInput = forwardRef<TextInput, Props>(function MessageInput(
       ) : null}
 
       <View className="flex-row items-end px-3 pt-2">
+        {extras}
         <View className="min-h-[44px] flex-1 justify-center rounded-3xl border border-line bg-paper px-4 dark:border-line-dark dark:bg-paper-dark">
           <TextInput
             ref={ref}

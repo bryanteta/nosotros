@@ -41,6 +41,7 @@ export const toMessage = (r: Row): ChatMessage => ({
   coupleId: r.couple_id,
   senderId: r.sender_id,
   type: r.message_type,
+  media: r.media_path ? { type: r.message_type, path: r.media_path, duration: r.media_meta?.duration } : undefined,
   body: r.body,
   replyToId: r.reply_to_id,
   createdAt: MS(r.created_at) ?? 0,
@@ -49,7 +50,7 @@ export const toMessage = (r: Row): ChatMessage => ({
   status: 'sent',
 });
 
-const MESSAGE_COLUMNS = 'id, client_message_id, couple_id, sender_id, message_type, body, reply_to_id, created_at, edited_at, deleted_at';
+const MESSAGE_COLUMNS = 'id, client_message_id, couple_id, sender_id, message_type, media_path, media_meta, body, reply_to_id, created_at, edited_at, deleted_at';
 
 // ─── Mensajes ───────────────────────────────────────────────────────────────
 
@@ -99,7 +100,9 @@ export async function insertMessage(o: ChatOutboxItem): Promise<ChatMessage> {
       client_message_id: o.clientId,
       couple_id: o.coupleId,
       sender_id: o.senderId,
-      message_type: 'text',
+      message_type: o.media?.type ?? 'text',
+      media_path: o.media?.path ?? null,
+      media_meta: o.media ? { duration: o.media.duration } : null,
       body: o.body,
       reply_to_id: o.replyToId,
     })

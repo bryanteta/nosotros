@@ -22,6 +22,8 @@ import {
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AvatarFace } from '../components/Avatar';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { ChatTools, themes, StyleContext } from '../components/chat/ChatTools';
 import { BottomSheet } from '../components/BottomSheet';
 import { DateSeparator, TypingIndicator, UnreadSeparator } from '../components/chat/ChatParts';
 import { ChatSearchSheet } from '../components/chat/ChatSearchSheet';
@@ -87,7 +89,18 @@ function ChatView({
   const { locked } = useAppLock();
   const focused = useIsFocused() && !locked;
   useCaptureGuard('chat');
-  const partnerName = firstName(partner?.displayName) || 'Tu pareja';
+  const prefKey = 'nosotros.chat.style.' + uid + '.' + coupleId;
+  const [style, setStyle] = useState({index:0,size:16,name:''});
+  useEffect(() => {
+    let alive = true;
+    AsyncStorage.getItem(prefKey).then(raw => {
+      if (!alive || !raw) return;
+      const s = JSON.parse(raw);
+      if (themes[s.index] && [14,16,19].includes(s.size) && typeof s.name==='string') setStyle(s);
+    }).catch(()=>{});
+    return () => { alive = false; };
+  }, [prefKey]);
+  const partnerName = style.name || firstName(partner?.displayName) || 'Tu pareja';
 
   const chat = useChat({ coupleId, uid, partnerId: partner?.uid ?? null, focused });
 
@@ -448,6 +461,7 @@ function ChatView({
   const empty = !chat.loadingInitial && !chat.error && chat.messages.length === 0;
 
   return (
+    <StyleContext.Provider value={{color:themes[style.index][1],size:style.size}}>
     <View className="flex-1 bg-paper dark:bg-paper-dark" style={{ paddingTop: insets.top }}>
       <View className="flex-row items-center border-b border-line bg-card px-2 py-2 dark:border-line-dark dark:bg-card-dark">
         <Pressable onPress={() => navigation.goBack()} hitSlop={8} accessibilityLabel="Volver" className="h-10 w-10 items-center justify-center rounded-full active:opacity-60">
@@ -479,7 +493,7 @@ function ChatView({
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         keyboardVerticalOffset={0}
       >
-        <View style={{ flex: 1 }}>
+        <View style={{ flex: 1, backgroundColor: themes[style.index][1] + '13' }}>
           {chat.loadingInitial ? (
             <View className="flex-1 items-center justify-center">
               <ActivityIndicator color={colors.teal} />
@@ -557,6 +571,21 @@ function ChatView({
         </View>
 
         <MessageInput
+          extras={composer?.kind !== 'edit' ? <ChatTools
+            uid={uid} couple={coupleId} text={composer ? '' : text} {...style}
+            customize={(index,size,name) => {
+              const next={index,size,name:name.trim()};
+              setStyle(next);
+              AsyncStorage.setItem(prefKey,JSON.stringify(next)).catch(()=>Alert.alert('No se pudo guardar el estilo.'));
+            }}
+            scheduled={() => {setText(''); void saveDraft(uid,coupleId,''); stopTyping();}}
+            send={(body,attachment) => {
+              const error=chat.send(body,composer?.message.id ?? null,attachment);
+              if(error) throw Error(error);
+              setComposer(null);
+              scrollToBottom();
+            }}
+          /> : null}
           ref={input}
           value={text}
           onChangeText={onChangeText}
@@ -621,5 +650,6 @@ function ChatView({
       />
       <ChatSettingsSheet visible={settingsOpen} uid={uid} onClose={() => setSettingsOpen(false)} />
     </View>
+    </StyleContext.Provider>
   );
 }
