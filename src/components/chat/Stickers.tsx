@@ -20,7 +20,16 @@ import { BottomSheet } from '../BottomSheet';
 import { useTheme } from '../../context/ThemeContext';
 import { supabase } from '../../services/supabase';
 import { builtins, recent, palette, type Sticker } from '../../services/stickerLogic';
-import { photoSource, chatSource, library, transparent, createSticker, imageCache } from '../../services/stickers';
+import {
+  photoSource,
+  chatSource,
+  library,
+  transparent,
+  createSticker,
+  imageCache,
+  cachedSticker,
+  forgetSticker,
+} from '../../services/stickers';
 
 type Catalog = { items: Map<string, Sticker>; resolve: ReturnType<typeof imageCache> };
 export const StickerContext = createContext<Catalog | null>(null);
@@ -143,14 +152,18 @@ export function useStickers(uid: string, couple: string, focused: boolean) {
   };
 }
 
-function Art({ s, size, preview, play = false }: { s: Sticker; size: number; preview?: string; play?: boolean }) {
+const Art = React.memo(ArtBase);
+function ArtBase({ s, size, preview, play = false }: { s: Sticker; size: number; preview?: string; play?: boolean }) {
   const { resolve } = useContext(StickerContext)!;
-  const [uri, set] = useState<string>();
+  // Si ya está en el teléfono se pinta al instante, sin indicador de carga
+  const [uri, set] = useState<string | undefined>(() => (s.path ? cachedSticker(s.path) : undefined));
   const reduced = useReducedMotion();
+  const source = useMemo(() => ({ uri: preview || uri }), [preview, uri]);
   useEffect(() => {
     let live = true;
-    set(undefined);
-    if (s.path)
+    const hit = s.path ? cachedSticker(s.path) : undefined;
+    set(hit);
+    if (s.path && !hit)
       resolve(s.path)
         .then((v) => {
           if (live) set(v);
@@ -178,7 +191,8 @@ function Art({ s, size, preview, play = false }: { s: Sticker; size: number; pre
       {preview || s.path ? (
         preview || uri ? (
           <Image
-            source={{ uri: preview || uri }}
+            source={source}
+            fadeDuration={0}
             resizeMode="contain"
             style={{ width: size, height: size, borderRadius: 15 }}
           />
@@ -224,11 +238,22 @@ function Art({ s, size, preview, play = false }: { s: Sticker; size: number; pre
     </Animated.View>
   );
 }
-export function StickerMessage({ id }: { id: string }) {
+// La lista desmonta y vuelve a montar las burbujas al desplazar. Sin esto la
+// animación de entrada se repetía cada vez que un sticker volvía a la pantalla.
+const played = new Set<string>();
+function shouldPlay(messageKey: string | undefined, createdAt: number | undefined) {
+  if (!messageKey || played.has(messageKey)) return false;
+  played.add(messageKey);
+  if (played.size > 500) played.delete(played.values().next().value as string);
+  return createdAt !== undefined && Date.now() - createdAt < 15000;
+}
+
+export function StickerMessage({ id, messageKey, createdAt }: { id: string; messageKey?: string; createdAt?: number }) {
   const s = useContext(StickerContext)?.items.get(id);
   const { colors } = useTheme();
+  const [play] = useState(() => shouldPlay(messageKey, createdAt));
   return s ? (
-    <Art s={s} size={150} play />
+    <Art s={s} size={150} play={play} />
   ) : (
     <Text style={{ backgroundColor: colors.card, color: colors.muted, padding: 8 }}>Sticker no disponible</Text>
   );
@@ -324,12 +349,20 @@ function Editor({ shelf, done }: { shelf: Shelf; done: () => void }) {
             name={['Original', 'Suave', 'Intenso'][i]}
             on={level === n}
             action={() => {
-              try {
-                set(n ? transparent(original, n) : original);
-                select(n);
-              } catch (e) {
-                warn(e);
-              }
+              if (busy || level === n) return;
+              select(n);
+              wait(true);
+              // Se procesa después de pintar el chip; si no, el toque parecía congelado
+              setTimeout(() => {
+                try {
+                  set(n ? transparent(original, n) : original);
+                } catch (e) {
+                  select(level);
+                  warn(e);
+                } finally {
+                  wait(false);
+                }
+              }, 30);
             }}
           />
         ))}
@@ -411,7 +444,10 @@ export function StickerPicker({ shelf, send }: { shelf: Shelf; send: (id: string
                     onPress: async () => {
                       const { error } = await supabase.from('chat_stickers').delete().eq('id', s.id);
                       if (error) warn(error);
-                      else await shelf.refresh();
+                      else {
+                        if (s.path) void forgetSticker(s.path);
+                        await shelf.refresh();
+                      }
                     },
                   },
                 ]),

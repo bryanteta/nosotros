@@ -180,7 +180,7 @@ function MessageBubbleBase(props: Props) {
               <Ionicons name="ban-outline" size={14} color={colors.muted} />
               <Text style={{ color: colors.muted, fontStyle: 'italic', fontSize: 14, marginLeft: 6 }}>Este mensaje fue eliminado</Text>
             </View>
-          ) : m.sticker ? <StickerMessage id={m.sticker}/> : (
+          ) : m.sticker ? <StickerMessage id={m.sticker} messageKey={m.clientId} createdAt={m.createdAt} /> : (
             <Text style={{ color: textColor, fontSize: style.size, lineHeight: style.size + 6 }}>
               {splitLinks(m.body ?? '').map((part, i) =>
                 part.url ? (

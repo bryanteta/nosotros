@@ -93,27 +93,51 @@ export async function library(couple: string) {
   if (error) throw error;
   return data as Sticker[];
 }
-// Caché acotada a la conversación. Nunca se persisten enlaces firmados.
+// Caché de stickers en archivos dentro de la app. Antes cada sticker se descargaba
+// y se convertía a base64 en JavaScript (bloqueaba la app) en cada visita al chat.
+// Ahora se baja una sola vez a un archivo y se muestra desde el disco. Nunca se
+// guardan enlaces firmados, solo la imagen.
+const ready = new Map<string, string>();
+const stickerDir = () => FS.cacheDirectory + 'stickers/';
+const stickerFile = (path: string) => stickerDir() + path.replace(/[^a-zA-Z0-9.-]/g, '_');
+
+/** Archivo ya disponible (sin esperar), para pintar sin parpadeo */
+export function cachedSticker(path: string): string | undefined {
+  return ready.get(path);
+}
+
+export async function forgetSticker(path: string) {
+  ready.delete(path);
+  await remove(stickerFile(path));
+}
+
 export function imageCache() {
-  const files = new Map<string, Promise<string>>();
-  return (path: string) => {
-    const prev = files.get(path);
+  const pending = new Map<string, Promise<string>>();
+  return (path: string): Promise<string> => {
+    const hit = ready.get(path);
+    if (hit) return Promise.resolve(hit);
+    const prev = pending.get(path);
     if (prev) return prev;
     const load = async () => {
-      const { data, error } = await supabase.storage.from(bucket).createSignedUrl(path, 90);
-      if (error || !data) throw Error();
-      const res = await fetch(data.signedUrl);
-      if (!res.ok) throw Error();
-      const bytes = new Uint8Array(await res.arrayBuffer());
-      if (bytes.length > 800000) throw Error();
-      return 'data:image/' + (path.endsWith('.png') ? 'png' : 'webp') + ';base64,' + fromByteArray(bytes);
+      const file = stickerFile(path);
+      if (!(await FS.getInfoAsync(file)).exists) {
+        await FS.makeDirectoryAsync(stickerDir(), { intermediates: true }).catch(() => {});
+        const { data, error } = await supabase.storage.from(bucket).createSignedUrl(path, 90);
+        if (error || !data) throw Error();
+        const part = file + '.part';
+        const res = await FS.downloadAsync(data.signedUrl, part);
+        const info = await FS.getInfoAsync(part);
+        if (res.status !== 200 || !info.exists || info.size > 800000) {
+          await remove(part);
+          throw Error();
+        }
+        await FS.moveAsync({ from: part, to: file });
+      }
+      ready.set(path, file);
+      return file;
     };
-    const request = load().catch((e) => {
-      files.delete(path);
-      throw e;
-    });
-    if (files.size >= 32) files.delete(files.keys().next().value!);
-    files.set(path, request);
+    const request = load().finally(() => pending.delete(path));
+    pending.set(path, request);
     return request;
   };
 }
