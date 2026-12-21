@@ -5,16 +5,34 @@ import { ActivityIndicator, Alert, Platform, Pressable, Switch, View } from 'rea
 import { useAppLock } from '../context/AppLockContext';
 import { useAuth } from '../context/AuthContext';
 import { updateNotificationPrivacy } from '../services/db';
-import { NOTIFICATION_PRIVACY_OPTIONS, effectivePrivacy, type NotificationPrivacy } from '../services/notificationPrivacy';
+import {
+  NOTIFICATION_PRIVACY_OPTIONS,
+  effectivePrivacy,
+  type NotificationPrivacy,
+} from '../services/notificationPrivacy';
 import { useTheme } from '../context/ThemeContext';
-import { CAPTURE_OPTIONS, LOCK_TIMEOUT_OPTIONS } from '../services/appLockLogic';
+import { CAPTURE_OPTIONS, LOCK_TIMEOUT_OPTIONS, partnerCaptureLabel } from '../services/appLockLogic';
+import { useCouple } from '../context/CoupleContext';
+import { firstName } from '../utils/format';
 import { success, tapLight } from '../utils/haptics';
 import { Card, Divider, Txt } from './ui';
 
 /** Ajustes → Privacidad y seguridad: bloqueo con huella, rostro o código del teléfono */
 export function PrivacySecurityCard() {
   const { colors } = useTheme();
-  const { settings, capability, refreshCapability, setEnabled, setTimeoutSeconds, privacy, setPrivacy } = useAppLock();
+  const {
+    settings,
+    capability,
+    refreshCapability,
+    setEnabled,
+    setTimeoutSeconds,
+    privacy,
+    setPrivacy,
+    partnerCapture,
+  } = useAppLock();
+  const { partner } = useCouple();
+  const partnerLabel = partnerCaptureLabel(partnerCapture);
+  const partnerFirst = firstName(partner?.displayName) || 'Tu pareja';
   const { userDoc } = useAuth();
   const [working, setWorking] = useState(false);
   const [savingNotif, setSavingNotif] = useState(false);
@@ -152,7 +170,18 @@ export function PrivacySecurityCard() {
       </View>
 
       {/* Capturas de pantalla */}
-      <Txt className="mb-1 mt-5 font-semibold">Capturas y grabaciones de pantalla</Txt>
+      <Txt className="mt-5 font-semibold">Capturas y grabaciones de pantalla</Txt>
+      <Txt variant="caption" tone="muted" className="mb-1">
+        Se aplica en los dos teléfonos: si cualquiera de los dos bloquea una parte, queda bloqueada para ambos.
+      </Txt>
+      {partnerLabel ? (
+        <View className="my-2 flex-row items-center rounded-xl bg-teal-soft p-3 dark:bg-teal-soft-dark">
+          <Ionicons name="lock-closed" size={16} color={colors.tealDeep} />
+          <Txt variant="caption" tone="teal" className="ml-2 flex-1 text-[13px]">
+            {partnerFirst} bloqueó las capturas en {partnerLabel}. También se aplica en este teléfono.
+          </Txt>
+        </View>
+      ) : null}
       {CAPTURE_OPTIONS.map((o) => {
         const active = privacy.capture === o.value;
         return (
@@ -167,7 +196,11 @@ export function PrivacySecurityCard() {
             accessibilityState={{ selected: active }}
             className="flex-row items-center py-2.5"
           >
-            <Ionicons name={active ? 'radio-button-on' : 'radio-button-off'} size={20} color={active ? colors.teal : colors.muted} />
+            <Ionicons
+              name={active ? 'radio-button-on' : 'radio-button-off'}
+              size={20}
+              color={active ? colors.teal : colors.muted}
+            />
             <Txt className="ml-3">{o.label}</Txt>
           </Pressable>
         );
@@ -176,7 +209,8 @@ export function PrivacySecurityCard() {
         {Platform.OS === 'android'
           ? 'En Android, las capturas y grabaciones de las pantallas protegidas salen en negro. '
           : 'En iPhone, las pantallas protegidas se ocultan en capturas y grabaciones (iOS 13 o posterior). '}
-        Nada impide fotografiar la pantalla con otro dispositivo.
+        Tu pareja necesita la versión más reciente de Nosotros para que se aplique en su teléfono. Nada impide
+        fotografiar la pantalla con otro dispositivo.
       </Txt>
 
       {/* Notificaciones */}
@@ -197,7 +231,11 @@ export function PrivacySecurityCard() {
             accessibilityState={{ selected: active }}
             className="flex-row items-center py-2.5"
           >
-            <Ionicons name={active ? 'radio-button-on' : 'radio-button-off'} size={20} color={active ? colors.teal : colors.muted} />
+            <Ionicons
+              name={active ? 'radio-button-on' : 'radio-button-off'}
+              size={20}
+              color={active ? colors.teal : colors.muted}
+            />
             <View className="ml-3 flex-1">
               <Txt>{o.label}</Txt>
               <Txt variant="caption" tone="muted">
@@ -213,8 +251,8 @@ export function PrivacySecurityCard() {
       </Txt>
 
       <Txt variant="caption" tone="muted" className="mt-3">
-        El bloqueo, las capturas y las apps recientes se guardan solo en este teléfono. Nosotros no recibe ni guarda tu huella ni tu rostro: los verifica tu
-        teléfono.
+        El bloqueo y las apps recientes se guardan solo en este teléfono. Nosotros no recibe ni guarda tu huella ni tu
+        rostro: los verifica tu teléfono.
       </Txt>
     </Card>
   );

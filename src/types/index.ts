@@ -30,6 +30,8 @@ export interface UserDoc {
   pushToken: string;
   /** Qué muestran sus notificaciones (null = nunca lo eligió) */
   notificationPrivacy?: 'full' | 'sender' | 'generic' | null;
+  /** Protección de capturas elegida por esta persona (se aplica a la pareja también) */
+  captureProtection?: 'allow' | 'chat' | 'photos' | 'all' | null;
   /** Última vez que abrió la pestaña de Toques / Fotos (para los no leídos) */
   seenPokesAt?: Timestamp | null;
   seenPhotosAt?: Timestamp | null;

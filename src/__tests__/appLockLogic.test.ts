@@ -94,3 +94,35 @@ describe('authErrorMessage', () => {
     expect(authErrorMessage('authentication_failed')).toMatch(/Inténtalo de nuevo/);
   });
 });
+
+describe('capturas compartidas por la pareja', () => {
+  const { sharedCaptureBlocked, parseCaptureProtection, partnerCaptureLabel } = jest.requireActual(
+    '../services/appLockLogic',
+  ) as typeof import('../services/appLockLogic');
+
+  it('bloquea en mi teléfono lo que bloqueó mi pareja', () => {
+    expect(sharedCaptureBlocked(['allow', 'chat'], 'chat')).toBe(true);
+    expect(sharedCaptureBlocked(['allow', 'chat'], 'photos')).toBe(false);
+    expect(sharedCaptureBlocked(['photos', 'chat'], 'photos')).toBe(true);
+    expect(sharedCaptureBlocked(['photos', 'chat'], 'all')).toBe(false);
+  });
+
+  it('toda la app bloquea todas las zonas', () => {
+    expect(sharedCaptureBlocked(['allow', 'all'], 'chat')).toBe(true);
+    expect(sharedCaptureBlocked(['all', null], 'photos')).toBe(true);
+    expect(sharedCaptureBlocked(['allow', 'all'], 'all')).toBe(true);
+  });
+
+  it('sin pareja o con una versión vieja se usa solo lo mío', () => {
+    expect(sharedCaptureBlocked(['allow', null], 'chat')).toBe(false);
+    expect(sharedCaptureBlocked(['chat', undefined], 'chat')).toBe(true);
+  });
+
+  it('solo acepta valores válidos del servidor', () => {
+    expect(parseCaptureProtection('all')).toBe('all');
+    expect(parseCaptureProtection('todo')).toBeNull();
+    expect(parseCaptureProtection(null)).toBeNull();
+    expect(partnerCaptureLabel('allow')).toBeNull();
+    expect(partnerCaptureLabel('chat')).toBe('el chat');
+  });
+});

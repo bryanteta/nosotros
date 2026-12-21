@@ -1,5 +1,17 @@
-import React, { useEffect, useState } from 'react';
-import { Alert, ActivityIndicator, AppState, Image, Modal, Pressable, ScrollView, Text, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Alert,
+  ActivityIndicator,
+  Animated,
+  AppState,
+  Image,
+  Modal,
+  Pressable,
+  ScrollView,
+  Text,
+  View,
+} from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { useVideoPlayer, VideoView } from 'expo-video';
 
@@ -19,6 +31,27 @@ export function clock(seconds: number) {
   return Math.floor(seconds / 60) + ':' + String(Math.floor(seconds % 60)).padStart(2, '0');
 }
 
+// ─── Enlaces firmados ────────────────────────────────────────────────────────
+// La lista desmonta las burbujas que salen de la pantalla. Sin esta caché, cada vez
+// que una foto vuelve a aparecer se pedía un enlace nuevo y la imagen se descargaba
+// otra vez (parpadeo y datos de más).
+const signedCache = new Map<string, { url: string; until: number }>();
+
+async function signedUrl(path: string, temporary: boolean): Promise<string> {
+  const key = (temporary ? 't:' : 'p:') + path;
+  const hit = signedCache.get(key);
+  if (hit && hit.until > Date.now()) return hit.url;
+  const ttl = temporary ? 60 : 3600;
+  const result = await supabase.storage.from(bucket).createSignedUrl(path, ttl);
+  if (!result.data) throw Error();
+  // Se reutiliza hasta un poco antes de que caduque
+  signedCache.set(key, { url: result.data.signedUrl, until: Date.now() + (ttl - 30) * 1000 });
+  if (signedCache.size > 300) signedCache.delete(signedCache.keys().next().value as string);
+  return result.data.signedUrl;
+}
+
+// ─── Nota de voz ─────────────────────────────────────────────────────────────
+
 export function Voice({ uri }: { uri: string }) {
   const player = useAudioPlayer(uri);
   const state = useAudioPlayerStatus(player);
@@ -30,59 +63,151 @@ export function Voice({ uri }: { uri: string }) {
     });
     return () => sub.remove();
   }, [player]);
+  const progress = state.duration ? Math.min(1, (state.currentTime || 0) / state.duration) : 0;
   return (
-    <View className="rounded-2xl p-4 bg-card dark:bg-card-dark">
-      <View className="flex-row items-center justify-between">
-        <Pressable
-          disabled={!state.isLoaded}
-          onPress={async () => {
-            if (state.playing) return player.pause();
-            if (state.currentTime >= state.duration - 0.05) await player.seekTo(0);
-            player.play();
-          }}
-        >
-          <Txt>{!state.isLoaded ? 'Cargando…' : state.playing ? 'Ⅱ Pausar' : '▶ Escuchar'}</Txt>
-        </Pressable>
-        <Txt>
+    <View className="flex-row items-center rounded-2xl bg-card p-3 dark:bg-card-dark">
+      <Pressable
+        accessibilityLabel={state.playing ? 'Pausar' : 'Escuchar'}
+        disabled={!state.isLoaded}
+        onPress={async () => {
+          if (state.playing) return player.pause();
+          if (state.currentTime >= state.duration - 0.05) await player.seekTo(0);
+          player.play();
+        }}
+        className="h-11 w-11 items-center justify-center rounded-full bg-teal"
+      >
+        {state.isLoaded ? (
+          <Ionicons
+            name={state.playing ? 'pause' : 'play'}
+            size={20}
+            color="#FFFFFF"
+            style={{ marginLeft: state.playing ? 0 : 2 }}
+          />
+        ) : (
+          <ActivityIndicator color="#FFFFFF" />
+        )}
+      </Pressable>
+      <View className="mx-3 flex-1">
+        <View className="h-1.5 overflow-hidden rounded-full" style={{ backgroundColor: colors.line }}>
+          <View className="h-1.5 rounded-full" style={{ backgroundColor: colors.teal, width: `${progress * 100}%` }} />
+        </View>
+        <Txt variant="caption" tone="muted" className="mt-1.5" style={{ fontVariant: ['tabular-nums'] }}>
           {clock(state.currentTime || 0)} / {clock(state.duration || 0)}
         </Txt>
-        <Pressable
-          onPress={() => {
-            const next = rate === 2 ? 1 : rate + 0.5;
-            player.setPlaybackRate(next);
-            setRate(next);
-          }}
-        >
-          <Txt className="p-2">{rate}×</Txt>
-        </Pressable>
       </View>
-      <View style={{ height: 4, backgroundColor: colors.line }}>
-        <View
-          style={{
-            height: 4,
-            backgroundColor: colors.teal,
-            width: state.duration ? (((100 * state.currentTime) / state.duration + '%') as `${number}%`) : 0,
-          }}
-        />
-      </View>
+      <Pressable
+        accessibilityLabel="Cambiar velocidad"
+        onPress={() => {
+          const next = rate === 2 ? 1 : rate + 0.5;
+          player.setPlaybackRate(next);
+          setRate(next);
+        }}
+        className="rounded-full bg-teal-soft px-2.5 py-1 dark:bg-teal-soft-dark"
+      >
+        <Txt tone="teal" className="text-[13px] font-semibold">
+          {rate}×
+        </Txt>
+      </Pressable>
     </View>
   );
 }
 
 export function Movie({ uri }: { uri: string }) {
   const player = useVideoPlayer(uri);
+  return <VideoView player={player} nativeControls contentFit="contain" style={{ width: '100%', height: '100%' }} />;
+}
+
+// ─── Aviso breve dentro del visor ────────────────────────────────────────────
+
+function useToast() {
+  const [text, setText] = useState('');
+  const fade = useRef(new Animated.Value(0)).current;
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const show = (t: string) => {
+    setText(t);
+    clearTimeout(timer.current);
+    Animated.timing(fade, { toValue: 1, duration: 160, useNativeDriver: true }).start();
+    timer.current = setTimeout(
+      () => Animated.timing(fade, { toValue: 0, duration: 260, useNativeDriver: true }).start(),
+      2200,
+    );
+  };
+  const view = (
+    <Animated.View
+      pointerEvents="none"
+      style={{ position: 'absolute', alignSelf: 'center', top: '45%', opacity: fade }}
+    >
+      <View
+        className="flex-row items-center rounded-full px-4 py-2.5"
+        style={{ backgroundColor: 'rgba(20,33,31,0.92)' }}
+      >
+        <Ionicons name="checkmark-circle" size={18} color="#8FCFCC" />
+        <Text style={{ color: '#FFFFFF', marginLeft: 8, fontSize: 14, fontWeight: '600' }}>{text}</Text>
+      </View>
+    </Animated.View>
+  );
+  return { show, view };
+}
+
+function ViewerAction({
+  icon,
+  label,
+  busy,
+  done,
+  run,
+}: {
+  icon: React.ComponentProps<typeof Ionicons>['name'];
+  label: string;
+  busy?: boolean;
+  done?: boolean;
+  run: () => void;
+}) {
   return (
-    <VideoView player={player} nativeControls contentFit="contain" style={{ width: '100%', height: '100%' }} />
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      disabled={busy}
+      onPress={run}
+      className="flex-1 items-center py-2 active:opacity-60"
+    >
+      <View
+        className="h-12 w-12 items-center justify-center rounded-full"
+        style={{ backgroundColor: done ? 'rgba(79,154,152,0.35)' : 'rgba(255,255,255,0.12)' }}
+      >
+        {busy ? (
+          <ActivityIndicator color="#FFFFFF" />
+        ) : (
+          <Ionicons name={done ? 'checkmark' : icon} size={22} color="#FFFFFF" />
+        )}
+      </View>
+      <Text style={{ color: 'rgba(255,255,255,0.9)', fontSize: 12.5, marginTop: 6, fontWeight: '500' }}>{label}</Text>
+    </Pressable>
   );
 }
+
+// ─── Adjunto dentro de la burbuja ────────────────────────────────────────────
 
 export function Attachment({ media, temporary }: { media: Media; temporary: boolean }) {
   const { userDoc } = useAuth();
   const { couple, partner } = useCouple();
+  const { colors } = useTheme();
+  const { locked } = useAppLock();
+  const { top, bottom } = useSafeAreaInsets();
+  const toast = useToast();
+  const [sharing, setSharing] = useState(false);
+  const [shared, setShared] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [preview, setPreview] = useState('');
+  const [loaded, setLoaded] = useState(false);
+  const [full, setFull] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+
   async function remember() {
-    if (!couple || !userDoc || !FS.cacheDirectory || saving || temporary) return;
-    setSaving(true);
+    if (!couple || !userDoc || !FS.cacheDirectory || sharing || temporary) return;
+    setSharing(true);
     const localUri = FS.cacheDirectory + 'memory-' + Date.now() + '.jpg';
     try {
       const result = await FS.downloadAsync(full, localUri);
@@ -94,29 +219,34 @@ export function Attachment({ media, temporary }: { media: Media; temporary: bool
         localUri,
         caption: 'Del chat',
       });
-      Alert.alert('Guardado en Fotos');
+      setShared(true);
+      toast.show('Compartida en Fotos');
     } catch {
-      Alert.alert('No se pudo guardar en Fotos.');
+      Alert.alert('No se pudo compartir', 'Revisa tu conexión e inténtalo otra vez.');
     } finally {
-      setSaving(false);
+      setSharing(false);
       void FS.deleteAsync(localUri, { idempotent: true }).catch(() => {});
     }
   }
-  const { locked } = useAppLock();
-  const { top } = useSafeAreaInsets();
-  const [preview, setPreview] = useState('');
-  const [full, setFull] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
-  async function signed() {
-    const result = await supabase.storage.from(bucket).createSignedUrl(media.path, temporary ? 60 : 600);
-    if (!result.data) throw Error();
-    return result.data.signedUrl;
+
+  async function save() {
+    if (saving || saved) return;
+    setSaving(true);
+    try {
+      await saveToGallery(full);
+      setSaved(true);
+      toast.show('Guardada en tu galería');
+    } catch (e) {
+      Alert.alert('No se pudo guardar', (e as Error).message || 'Inténtalo otra vez.');
+    } finally {
+      setSaving(false);
+    }
   }
+
   useEffect(() => {
     let live = true;
     if (media.type === 'image' && !locked)
-      signed()
+      signedUrl(media.path, temporary)
         .then((url) => {
           if (live) setPreview(url);
         })
@@ -124,15 +254,18 @@ export function Attachment({ media, temporary }: { media: Media; temporary: bool
     return () => {
       live = false;
     };
-  }, [media.path, locked]);
+  }, [media.path, media.type, temporary, locked]);
   useEffect(() => {
     if (locked) setFull('');
   }, [locked]);
+
   async function show() {
     setBusy(true);
     setFailed(false);
+    setSaved(false);
+    setShared(false);
     try {
-      setFull(await signed());
+      setFull(await signedUrl(media.path, temporary));
     } catch {
       setFailed(true);
     } finally {
@@ -140,74 +273,170 @@ export function Attachment({ media, temporary }: { media: Media; temporary: bool
     }
   }
   if (locked) return null;
+
+  const isImage = media.type === 'image';
   return (
     <>
       <Pressable accessibilityLabel="Abrir adjunto" disabled={busy} onPress={show} style={{ marginVertical: 5 }}>
-        {media.type === 'video' && media.cover && (
-          <Image
-            source={{ uri: 'data:image/jpeg;base64,' + media.cover }}
-            style={{ width: 190, height: 125, borderRadius: 12 }}
-          />
-        )}
-        {preview ? (
-          <Image
-            source={{ uri: preview }}
-            onError={() => setPreview('')}
-            style={{ width: 190, height: 170, borderRadius: 12 }}
-          />
+        {isImage ? (
+          <View
+            style={{
+              width: 220,
+              height: 200,
+              borderRadius: 14,
+              overflow: 'hidden',
+              backgroundColor: 'rgba(0,0,0,0.12)',
+            }}
+            className="items-center justify-center"
+          >
+            {preview ? (
+              <Image
+                source={{ uri: preview }}
+                // Decodifica la foto al tamaño de la miniatura (mucho más ligero al desplazar)
+                resizeMethod="resize"
+                fadeDuration={150}
+                onLoad={() => setLoaded(true)}
+                onError={() => {
+                  signedCache.delete((temporary ? 't:' : 'p:') + media.path);
+                  setPreview('');
+                }}
+                style={{ position: 'absolute', width: '100%', height: '100%' }}
+                resizeMode="cover"
+              />
+            ) : null}
+            {!loaded ? <Ionicons name="image-outline" size={28} color="rgba(255,255,255,0.7)" /> : null}
+          </View>
+        ) : media.type === 'video' ? (
+          <View style={{ width: 220, height: 150, borderRadius: 14, overflow: 'hidden', backgroundColor: '#111' }}>
+            {media.cover ? (
+              <Image
+                source={{ uri: 'data:image/jpeg;base64,' + media.cover }}
+                style={{ width: '100%', height: '100%' }}
+                resizeMode="cover"
+              />
+            ) : null}
+            <View className="absolute inset-0 items-center justify-center">
+              <View
+                className="h-12 w-12 items-center justify-center rounded-full"
+                style={{ backgroundColor: 'rgba(0,0,0,0.5)' }}
+              >
+                <Ionicons name="play" size={24} color="#FFFFFF" style={{ marginLeft: 3 }} />
+              </View>
+            </View>
+            {media.duration ? (
+              <View
+                className="absolute bottom-2 right-2 rounded-full px-2 py-0.5"
+                style={{ backgroundColor: 'rgba(0,0,0,0.55)' }}
+              >
+                <Text style={{ color: '#FFFFFF', fontSize: 11.5, fontWeight: '600' }}>{clock(media.duration)}</Text>
+              </View>
+            ) : null}
+          </View>
         ) : (
-          <View style={{ backgroundColor: '#215D5B', padding: 14, borderRadius: 12 }}>
-            <Text style={{ color: 'white' }}>
-              {media.type === 'video' ? '▶  Video' : media.type === 'voice' ? '🎙  Escuchar' : '📷  Abrir foto'}{' '}
-              {media.duration ? clock(media.duration) : ''}
-            </Text>
+          <View
+            className="flex-row items-center rounded-2xl bg-card px-3 py-2.5 dark:bg-card-dark"
+            style={{ minWidth: 190 }}
+          >
+            <View className="h-9 w-9 items-center justify-center rounded-full bg-teal">
+              <Ionicons name="play" size={18} color="#FFFFFF" style={{ marginLeft: 2 }} />
+            </View>
+            <View className="ml-3">
+              <Text style={{ color: colors.ink, fontWeight: '600', fontSize: 14 }}>Nota de voz</Text>
+              {media.duration ? (
+                <Text style={{ color: colors.muted, fontSize: 12 }}>{clock(media.duration)}</Text>
+              ) : null}
+            </View>
           </View>
         )}
-        {busy && <ActivityIndicator />}
-        {failed && <Txt>Reintentar apertura</Txt>}
+        {busy ? (
+          <View className="absolute inset-0 items-center justify-center">
+            <ActivityIndicator color="#FFFFFF" />
+          </View>
+        ) : null}
+        {failed ? (
+          <View className="mt-1 flex-row items-center">
+            <Ionicons name="refresh" size={14} color={colors.coral} />
+            <Text style={{ color: colors.coral, fontSize: 12.5, marginLeft: 4 }}>
+              No se pudo abrir · toca para reintentar
+            </Text>
+          </View>
+        ) : null}
       </Pressable>
       {!!full && (
-        <Modal onRequestClose={() => setFull('')} animationType="fade">
-          <View style={{ flex: 1, backgroundColor: '#111', paddingTop: top + 6 }}>
-            <Pressable onPress={() => setFull('')}>
-              <Text style={{ color: 'white', padding: 16 }}>✕ Cerrar</Text>
-            </Pressable>
-            {media.type === 'image' && !temporary && (
-              <Pressable
-                disabled={saving}
-                onPress={() =>
-                  Alert.alert(
-                    'Compartir en Fotos',
-                    'Se creará una copia para ambos en Cloudinary, independiente del chat.',
-                    [{ text: 'Cancelar' }, { text: 'Compartir', onPress: remember }],
-                  )
-                }
-              >
-                <Text style={{ color: 'white', padding: 14 }}>{saving ? 'Guardando…' : 'Compartir en Fotos'}</Text>
-              </Pressable>
-            )}
-            {media.type === 'image' && !temporary && (
-              <Pressable
-                onPress={() =>
-                  saveToGallery(full)
-                    .then(() => Alert.alert('Foto guardada'))
-                    .catch(() => Alert.alert('No se pudo guardar la foto.'))
-                }
-              >
-                <Text style={{ color: 'white', padding: 16 }}>Guardar en galería</Text>
-              </Pressable>
-            )}
-            <View style={{ flex: 1, justifyContent: 'center' }}>
+        <Modal onRequestClose={() => setFull('')} animationType="fade" statusBarTranslucent>
+          <View style={{ flex: 1, backgroundColor: '#0B0F0F' }}>
+            <View style={{ flex: 1, justifyContent: 'center', paddingHorizontal: media.type === 'voice' ? 20 : 0 }}>
               {media.type === 'voice' ? (
                 <Voice uri={full} />
               ) : media.type === 'video' ? (
                 <Movie uri={full} />
               ) : (
-                <ScrollView maximumZoomScale={5} contentContainerStyle={{ flexGrow: 1 }}>
+                <ScrollView
+                  maximumZoomScale={5}
+                  minimumZoomScale={1}
+                  centerContent
+                  showsHorizontalScrollIndicator={false}
+                  showsVerticalScrollIndicator={false}
+                  contentContainerStyle={{ flexGrow: 1 }}
+                >
                   <Image source={{ uri: full }} style={{ flex: 1 }} resizeMode="contain" />
                 </ScrollView>
               )}
             </View>
+
+            {/* Barra superior */}
+            <View
+              style={{ position: 'absolute', top: top + 8, left: 12, right: 12 }}
+              className="flex-row items-center justify-between"
+            >
+              <Pressable
+                accessibilityLabel="Cerrar"
+                hitSlop={10}
+                onPress={() => setFull('')}
+                className="h-11 w-11 items-center justify-center rounded-full"
+                style={{ backgroundColor: 'rgba(255,255,255,0.14)' }}
+              >
+                <Ionicons name="close" size={24} color="#FFFFFF" />
+              </Pressable>
+              <Text style={{ color: 'rgba(255,255,255,0.85)', fontSize: 15, fontWeight: '600' }}>
+                {media.type === 'video' ? 'Video' : media.type === 'voice' ? 'Nota de voz' : 'Foto'}
+              </Text>
+              <View style={{ width: 44 }} />
+            </View>
+
+            {/* Acciones de la foto */}
+            {isImage && !temporary ? (
+              <View
+                style={{ paddingBottom: bottom + 14, paddingTop: 14, backgroundColor: 'rgba(11,15,15,0.85)' }}
+                className="flex-row px-10"
+              >
+                <ViewerAction
+                  icon="download-outline"
+                  label={saved ? 'Guardada' : 'Guardar'}
+                  busy={saving}
+                  done={saved}
+                  run={save}
+                />
+                <ViewerAction
+                  icon="images-outline"
+                  label={shared ? 'En Fotos' : 'Compartir en Fotos'}
+                  busy={sharing}
+                  done={shared}
+                  run={() => {
+                    if (shared) return;
+                    Alert.alert(
+                      'Compartir en Fotos',
+                      'Se guardará una copia en la sección Fotos para los dos, aparte del chat.',
+                      [
+                        { text: 'Cancelar', style: 'cancel' },
+                        { text: 'Compartir', onPress: remember },
+                      ],
+                    );
+                  }}
+                />
+              </View>
+            ) : null}
+            {toast.view}
           </View>
         </Modal>
       )}

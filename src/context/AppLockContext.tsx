@@ -16,6 +16,8 @@ import {
 import {
   DEFAULT_LOCK_SETTINGS,
   DEFAULT_PRIVACY_SETTINGS,
+  sharedCaptureBlocked,
+  type CaptureProtection,
   authErrorMessage,
   shouldLockOnResume,
   type LockCapability,
@@ -38,6 +40,11 @@ interface AppLockValue {
   /** Privacidad visual de este teléfono: apps recientes y capturas */
   privacy: PrivacySettings;
   setPrivacy: (patch: Partial<PrivacySettings>) => Promise<void>;
+  /** Lo que eligió la pareja para capturas (llega del servidor) */
+  partnerCapture: CaptureProtection | null;
+  setPartnerCapture: (level: CaptureProtection | null) => void;
+  /** Protección efectiva: la más estricta entre la de este teléfono y la de la pareja */
+  captureLevels: (CaptureProtection | null)[];
 }
 
 const AppLockContext = createContext<AppLockValue | null>(null);
@@ -57,6 +64,9 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
   // Cada vez que cambia, la pantalla de bloqueo abre sola el diálogo (una vez, sin bucles)
   const [promptNonce, setPromptNonce] = useState(0);
   const [privacy, setPrivacyState] = useState<PrivacySettings>(DEFAULT_PRIVACY_SETTINGS);
+  const [partnerCapture, setPartnerCapture] = useState<CaptureProtection | null>(null);
+  const captureLevels = useMemo(() => [privacy.capture, partnerCapture], [privacy.capture, partnerCapture]);
+  const blockAll = sharedCaptureBlocked(captureLevels, 'all');
   // iOS: la app dejó de estar activa (selector de apps, Centro de control…)
   const [inactive, setInactive] = useState(false);
 
@@ -230,12 +240,12 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
 
   // Capturas en toda la app (chat y fotos se protegen en su propia pantalla)
   useEffect(() => {
-    if (privacy.capture !== 'all') return undefined;
+    if (!blockAll) return undefined;
     ScreenCapture.preventScreenCaptureAsync('nosotros-all').catch(() => undefined);
     return () => {
       ScreenCapture.allowScreenCaptureAsync('nosotros-all').catch(() => undefined);
     };
-  }, [privacy.capture]);
+  }, [blockAll]);
 
   const value = useMemo<AppLockValue>(
     () => ({
@@ -247,8 +257,22 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
       setTimeoutSeconds,
       privacy,
       setPrivacy,
+      partnerCapture,
+      setPartnerCapture,
+      captureLevels,
     }),
-    [settings, phase, capability, refreshCapability, setEnabled, setTimeoutSeconds, privacy, setPrivacy],
+    [
+      settings,
+      phase,
+      capability,
+      refreshCapability,
+      setEnabled,
+      setTimeoutSeconds,
+      privacy,
+      setPrivacy,
+      partnerCapture,
+      captureLevels,
+    ],
   );
 
   const lockScreen = (

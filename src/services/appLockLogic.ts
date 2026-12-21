@@ -164,3 +164,27 @@ export function parsePrivacySettings(raw: string | null | undefined): PrivacySet
 export function captureBlockedIn(capture: CaptureProtection, area: 'chat' | 'photos'): boolean {
   return capture === 'all' || capture === area;
 }
+
+/** Valor guardado en el servidor → opción válida (null si no hay o no se reconoce) */
+export function parseCaptureProtection(value: unknown): CaptureProtection | null {
+  return CAPTURE_OPTIONS.some((o) => o.value === value) ? (value as CaptureProtection) : null;
+}
+
+/**
+ * Protección compartida: basta con que una de las dos personas bloquee una zona
+ * para que quede bloqueada en ambos teléfonos.
+ */
+export function sharedCaptureBlocked(
+  levels: (CaptureProtection | null | undefined)[],
+  area: 'chat' | 'photos' | 'all',
+): boolean {
+  return levels.some((l) => !!l && (area === 'all' ? l === 'all' : captureBlockedIn(l, area)));
+}
+
+/** Texto para explicar lo que la pareja tiene bloqueado (null si no bloquea nada) */
+export function partnerCaptureLabel(level: CaptureProtection | null | undefined): string | null {
+  if (level === 'all') return 'toda la aplicación';
+  if (level === 'chat') return 'el chat';
+  if (level === 'photos') return 'las fotografías';
+  return null;
+}

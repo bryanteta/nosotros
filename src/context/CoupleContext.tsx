@@ -12,6 +12,7 @@ import {
   subscribeNewDocs,
   subscribePokes,
   subscribeUser,
+  updateCaptureProtection,
 } from '../services/db';
 import { backupIfDue, importLegacyIfNeeded } from '../services/legacy';
 import type { Timestamp } from '../utils/ts';
@@ -41,6 +42,7 @@ export interface Activity {
   body: string;
 }
 import { useAuth } from './AuthContext';
+import { useAppLock } from './AppLockContext';
 
 /** Mi aviso de "estoy afuera" en curso. */
 export interface OutsideState {
@@ -265,6 +267,20 @@ export function CoupleProvider({ children }: { children: React.ReactNode }) {
   }, [uid, linkedCoupleId, showActivity]);
 
   const dismissActivity = useCallback(() => setActivity(null), []);
+
+  // Capturas compartidas: publico lo que elegí en este teléfono y aplico lo que eligió mi pareja
+  const { privacy: lockPrivacy, setPartnerCapture } = useAppLock();
+  const myCapture = lockPrivacy.capture;
+  const savedCapture = userDoc?.captureProtection ?? null;
+  const partnerCapture = partner?.captureProtection ?? null;
+  useEffect(() => {
+    setPartnerCapture(partnerCapture);
+  }, [partnerCapture, setPartnerCapture]);
+  useEffect(() => {
+    if (!uid || !userDoc || savedCapture === myCapture) return;
+    // Si el servidor aún no tiene la columna, se reintenta al cambiar de opción
+    updateCaptureProtection(uid, myCapture).catch(() => undefined);
+  }, [uid, userDoc, savedCapture, myCapture]);
 
   // 6. Fotos recientes (para los no leídos) y próximos eventos (recordatorios + cuenta atrás)
   // Los recordatorios locales respetan la privacidad de notificaciones elegida

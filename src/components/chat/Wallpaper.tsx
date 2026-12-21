@@ -1,11 +1,16 @@
-import React, { useState, useRef } from 'react';
+import React, { useMemo, useState, useRef } from 'react';
 import { Image, Modal, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { clamp, drag, frame, wallpaper, type Wallpaper } from '../../services/chatStyle';
 import { useTheme } from '../../context/ThemeContext';
 import { Button, Txt } from '../ui';
 
-export function Backdrop({ value, move }: { value: Wallpaper; move?: (w: Wallpaper) => void }) {
+// memo: el fondo es una imagen grande en base64; si se vuelve a renderizar con cada
+// letra que se escribe, el texto completo viaja otra vez a la vista nativa
+export const Backdrop = React.memo(BackdropBase);
+
+function BackdropBase({ value, move }: { value: Wallpaper; move?: (w: Wallpaper) => void }) {
+  const imageSource = useMemo(() => ({ uri: value.uri }), [value.uri]);
   const [box, setBox] = useState({ width: 0, height: 0 });
   const [image, setImage] = useState<{ uri: string; ratio: number }>();
   const ratio = image?.uri === value.uri ? image.ratio : 1;
@@ -25,7 +30,8 @@ export function Backdrop({ value, move }: { value: Wallpaper; move?: (w: Wallpap
       }
     >
       <Image
-        source={{ uri: value.uri }}
+        source={imageSource}
+        fadeDuration={0}
         resizeMode="stretch"
         onLoad={({ nativeEvent: { source } }) => {
           if (source.width && source.height) setImage({ uri: value.uri, ratio: source.width / source.height });
@@ -140,9 +146,7 @@ export function WallpaperEditor({
           >
             <Backdrop value={w} move={set} />
             <View pointerEvents="none" style={{ position: 'absolute', bottom: 10, left: 8, right: 8 }}>
-              <View
-                style={{ alignSelf: 'flex-start', backgroundColor: colors.card, padding: 9, borderRadius: 15 }}
-              >
+              <View style={{ alignSelf: 'flex-start', backgroundColor: colors.card, padding: 9, borderRadius: 15 }}>
                 <Txt>¿Nos vemos? 💛</Txt>
               </View>
               <View

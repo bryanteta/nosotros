@@ -1,5 +1,15 @@
 # Changelog
 
+## Capturas compartidas, fluidez del chat y visor de fotos
+
+- **Capturas para los dos:** la protección de capturas se guarda también en el perfil y cada teléfono aplica la opción más estricta entre la suya y la de su pareja. Requiere la migración `20261222_005_capture_shared.sql` y la versión nueva en ambos teléfonos.
+- **Chat más fluido:**
+  - El estilo del chat ya no cambia de identidad en cada render; antes todas las burbujas se repintaban con cada letra.
+  - El fondo de pantalla (imagen en base64) ya no se reenvía a la vista nativa al escribir.
+  - La lista usa `renderItem` y callbacks estables.
+  - Las fotos reutilizan su enlace firmado (antes se pedía y descargaba de nuevo al volver a verlas) y la miniatura se decodifica a su tamaño.
+- **Visor de fotos:** barra superior con botón de cerrar, acciones Guardar y Compartir en Fotos con iconos, estado de carga y confirmación breve en pantalla. Miniaturas, videos y notas de voz con diseño nuevo.
+
 ## Cambios del chat · pendientes de distribución
 
 - Ajustar fondo desde Personalizar. Arrastra la foto, modifica el zoom y ajusta la opacidad. Los fondos anteriores se conservan.

@@ -117,9 +117,14 @@ function ChatView({
     return () => { alive = false; };
   }, [prefKey]);
   const partnerName = style.name || firstName(partner?.displayName) || 'Tu pareja';
+  // Valor estable: si cambia en cada render, todas las burbujas se repintan con cada letra
+  const styleValue = useMemo(() => ({ color: themes[style.index][1], size: style.size }), [style.index, style.size]);
 
   const shelf = useStickers(uid,coupleId,focused);
   const chat = useChat({ coupleId, uid, partnerId: partner?.uid ?? null, focused });
+  // Los callbacks de la lista leen el chat actual sin cambiar de identidad en cada render
+  const chatRef = useRef(chat);
+  chatRef.current = chat;
 
   // ─── Borrador ─────────────────────────────────────────────────────────────
   const [text, setText] = useState('');
@@ -252,7 +257,7 @@ function ChatView({
   rowsRef.current = rows;
   const jumpTo = useCallback(
     async (id: string) => {
-      const ok = await chat.ensureLoaded(id);
+      const ok = await chatRef.current.ensureLoaded(id);
       if (!ok) {
         Alert.alert('No disponible', 'Ese mensaje ya no está en la conversación.');
         return;
@@ -266,7 +271,7 @@ function ChatView({
         setTimeout(() => setHighlight((h) => (h === id ? null : h)), 2200);
       }, 120);
     },
-    [chat],
+    [],
   );
 
   // Abrir en el primer mensaje sin leer (si no está a la vista)
@@ -409,19 +414,23 @@ function ChatView({
   const onPressFailed = useCallback(
     (m: ChatMessage) =>
       Alert.alert('No se pudo enviar', m.error ?? 'Revisa tu conexión.', [
-        { text: 'Descartar', style: 'destructive', onPress: () => chat.discard(m.clientId) },
-        { text: 'Reintentar', onPress: () => chat.retry(m.clientId) },
+        { text: 'Descartar', style: 'destructive', onPress: () => chatRef.current.discard(m.clientId) },
+        { text: 'Reintentar', onPress: () => chatRef.current.retry(m.clientId) },
       ]),
-    [chat],
+    [],
   );
   const onPressQuote = useCallback((m: ChatMessage) => m.replyToId && void jumpTo(m.replyToId), [jumpTo]);
 
-  const quoteFor = (m: ChatMessage): QuotedMessage | null => {
-    if (!m.replyToId) return null;
-    const q = chat.byId.get(m.replyToId);
-    if (!q) return { mine: false, senderName: '', body: null, deleted: false, missing: true };
-    return { mine: q.senderId === uid, senderName: partnerName, body: q.body, deleted: !!q.deletedAt, missing: false };
-  };
+  const { byId, partnerState, reactions, favorites } = chat;
+  const quoteFor = useCallback(
+    (m: ChatMessage): QuotedMessage | null => {
+      if (!m.replyToId) return null;
+      const q = byId.get(m.replyToId);
+      if (!q) return { mine: false, senderName: '', body: null, deleted: false, missing: true };
+      return { mine: q.senderId === uid, senderName: partnerName, body: q.body, deleted: !!q.deletedAt, missing: false };
+    },
+    [byId, uid, partnerName],
+  );
 
   const composerContext: ComposerContext | null = composer
     ? composer.kind === 'edit'
@@ -433,7 +442,7 @@ function ChatView({
         }
     : null;
 
-  const renderItem = ({ item }: { item: ChatRow }) => {
+  const renderItem = useCallback(({ item }: { item: ChatRow }) => {
     if (item.kind === 'day') return <DateSeparator label={item.label} />;
     if (item.kind === 'unread') return <UnreadSeparator count={item.count} />;
     const m = item.message;
@@ -442,12 +451,12 @@ function ChatView({
       <MessageBubble
         message={m}
         mine={mine}
-        status={mine ? displayStatus(m, chat.partnerState) : null}
+        status={mine ? displayStatus(m, partnerState) : null}
         groupStart={item.groupStart}
         groupEnd={item.groupEnd}
-        reactions={chat.reactions[m.id]}
+        reactions={reactions[m.id]}
         quoted={quoteFor(m)}
-        favorite={chat.favorites.has(m.id)}
+        favorite={favorites.has(m.id)}
         highlighted={highlight === m.id}
         onLongPress={onLongPress}
         onReply={startReply}
@@ -456,7 +465,9 @@ function ChatView({
         onPressReactions={onLongPress}
       />
     );
-  };
+  }, [uid, partnerState, reactions, favorites, quoteFor, highlight, onLongPress, startReply, onPressQuote, onPressFailed]);
+  const keyExtractor = useCallback((r: ChatRow) => r.key, []);
+  const loadOlder = useCallback(() => void chatRef.current.loadOlder(), []);
 
   // ─── Encabezado ───────────────────────────────────────────────────────────
   const statusLine = partnerTyping
@@ -497,7 +508,7 @@ function ChatView({
 
   return (
     <StickerContext.Provider value={shelf.catalog}>
-    <StyleContext.Provider value={{color:themes[style.index][1],size:style.size}}>
+    <StyleContext.Provider value={styleValue}>
     <View className="flex-1 bg-paper dark:bg-paper-dark" style={{ paddingTop: insets.top }}>
       <View className="flex-row items-center border-b border-line bg-card px-2 py-2 dark:border-line-dark dark:bg-card-dark">
         <Pressable onPress={() => navigation.goBack()} hitSlop={8} accessibilityLabel="Volver" className="h-10 w-10 items-center justify-center rounded-full active:opacity-60">
@@ -562,13 +573,13 @@ function ChatView({
               ref={list}
               data={rows}
               inverted
-              keyExtractor={(r) => r.key}
+              keyExtractor={keyExtractor}
               renderItem={renderItem}
               onScroll={onScroll}
               scrollEventThrottle={64}
               keyboardShouldPersistTaps="handled"
               keyboardDismissMode="interactive"
-              onEndReached={() => void chat.loadOlder()}
+              onEndReached={loadOlder}
               onEndReachedThreshold={0.4}
               initialNumToRender={24}
               maxToRenderPerBatch={20}

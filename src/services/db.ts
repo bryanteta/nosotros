@@ -15,6 +15,7 @@ import type {
 } from '../types';
 import { firstName } from '../utils/format';
 import { parseNotificationPrivacy, redactNotification } from './notificationPrivacy';
+import { parseCaptureProtection, type CaptureProtection } from './appLockLogic';
 import { ts } from '../utils/ts';
 import { CATEGORY_OUTSIDE, type PushResult, sendDataPush, sendPushNotification } from './notifications';
 import { supabase } from './supabase';
@@ -54,6 +55,7 @@ const toUser = (r: Row): UserDoc => ({
   moodUpdatedAt: ts(r.mood_updated_at),
   pushToken: r.push_token,
   notificationPrivacy: parseNotificationPrivacy(r.notification_privacy),
+  captureProtection: parseCaptureProtection(r.capture_protection),
   // null = nunca lo ha marcado (la app lo inicializa); se expone como undefined
   seenPokesAt: r.seen_pokes_at ? ts(r.seen_pokes_at) : undefined,
   seenPhotosAt: r.seen_photos_at ? ts(r.seen_photos_at) : undefined,
@@ -208,6 +210,12 @@ export async function updateAvatar(uid: string, avatarId: string): Promise<void>
 }
 
 /** Qué muestran las notificaciones que recibe esta persona (lo respetan el servidor y la app de su pareja) */
+/** Guarda en el perfil la protección de capturas para que la pareja también la aplique */
+export async function updateCaptureProtection(uid: string, level: CaptureProtection): Promise<void> {
+  const res = await supabase.from('profiles').update({ capture_protection: level }).eq('id', uid);
+  if (res.error) throw new Error(res.error.message);
+}
+
 export async function updateNotificationPrivacy(uid: string, level: 'full' | 'sender' | 'generic'): Promise<void> {
   const res = await supabase.from('profiles').update({ notification_privacy: level }).eq('id', uid);
   if (res.error && /notification_privacy/.test(res.error.message)) {
