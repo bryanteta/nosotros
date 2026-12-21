@@ -15,6 +15,7 @@ interface Props {
   extras?: React.ReactNode;
   value: string;
   onChangeText: (t: string) => void;
+  onSticker?: () => void;
   onSend: () => void;
   context: ComposerContext | null;
   onCancelContext: () => void;
@@ -23,7 +24,7 @@ interface Props {
 
 /** Barra de escritura: multilínea con altura dinámica, respuesta/edición y enviar. */
 export const MessageInput = forwardRef<TextInput, Props>(function MessageInput(
-  { extras, onMic, value, onChangeText, onSend, context, onCancelContext, bottomInset },
+  { extras, onSticker, onMic, value, onChangeText, onSend, context, onCancelContext, bottomInset },
   ref,
 ) {
   const { colors } = useTheme();
@@ -69,7 +70,10 @@ export const MessageInput = forwardRef<TextInput, Props>(function MessageInput(
 
       <View className="flex-row items-end px-3 pt-2">
         {extras}
-        <View className="min-h-[44px] flex-1 justify-center rounded-3xl border border-line bg-paper px-4 dark:border-line-dark dark:bg-paper-dark">
+        <View className="min-h-[44px] flex-1 flex-row items-center rounded-3xl border border-line bg-paper px-2 dark:border-line-dark dark:bg-paper-dark">
+          {onSticker && <Pressable accessibilityLabel="Stickers" accessibilityRole="button" hitSlop={5} onPress={onSticker} style={{paddingRight:6}}>
+            <Ionicons name="happy-outline" size={23} color={colors.muted}/>
+          </Pressable>}
           <TextInput
             ref={ref}
             value={value}
@@ -80,7 +84,7 @@ export const MessageInput = forwardRef<TextInput, Props>(function MessageInput(
             maxLength={CHAT_MAX_LENGTH + 50}
             textAlignVertical="center"
             accessibilityLabel="Mensaje"
-            style={{ color: colors.ink, fontSize: 16, maxHeight: 132, paddingTop: 10, paddingBottom: 10 }}
+            style={{ flex:1, color: colors.ink, fontSize: 16, maxHeight: 132, paddingTop: 10, paddingBottom: 10 }}
           />
         </View>
         {!trimmed && onMic ? (

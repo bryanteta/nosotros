@@ -29,6 +29,7 @@ export function outboxToMessage(o: ChatOutboxItem, sending: boolean): ChatMessag
     clientId: o.clientId,
     coupleId: o.coupleId,
     senderId: o.senderId,
+    sticker: o.sticker,
     type: o.media?.type ?? 'text',
     ...(o.media && { media: o.media }),
     body: o.body,
@@ -88,7 +89,7 @@ export function canEdit(m: ChatMessage, uid: string, now = Date.now()): boolean 
   return (
     m.senderId === uid &&
     m.status === 'sent' &&
-    m.type === 'text' &&
+    !m.sticker && m.type === 'text' &&
     !m.deletedAt &&
     now - m.createdAt <= CHAT_EDIT_WINDOW_MS
   );

@@ -1,3 +1,5 @@
+import { StickerContext, StickerPicker, useStickers } from '../components/chat/Stickers';
+import { canMakeSticker } from '../services/stickerLogic';
 import { Ionicons } from '@expo/vector-icons';
 import { useIsFocused, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -116,6 +118,7 @@ function ChatView({
   }, [prefKey]);
   const partnerName = style.name || firstName(partner?.displayName) || 'Tu pareja';
 
+  const shelf = useStickers(uid,coupleId,focused);
   const chat = useChat({ coupleId, uid, partnerId: partner?.uid ?? null, focused });
 
   // ─── Borrador ─────────────────────────────────────────────────────────────
@@ -327,7 +330,13 @@ function ChatView({
     if (m.status !== 'sent') return out;
     if (!m.deletedAt) {
       out.push({ key: 'reply', label: 'Responder', icon: 'arrow-undo-outline', run: () => { close(); startReply(m); } });
-      out.push({
+      if(canMakeSticker(m)) out.push({key:'createSticker',label:'Crear sticker',icon:'cut-outline',run:()=>{
+        close(); setTimeout(()=>shelf.open(m.media!.path),300);
+      }});
+      if(m.sticker) out.push({key:'starSticker',label:shelf.favorites.includes(m.sticker)?'Quitar de stickers favoritos':'Añadir a stickers favoritos',icon:'happy-outline',run:()=>{
+        close(); shelf.toggle(m.sticker!);
+      }});
+      else out.push({
         key: 'copy',
         label: 'Copiar texto',
         icon: 'copy-outline',
@@ -487,6 +496,7 @@ function ChatView({
   const empty = !chat.loadingInitial && !chat.error && chat.messages.length === 0;
 
   return (
+    <StickerContext.Provider value={shelf.catalog}>
     <StyleContext.Provider value={{color:themes[style.index][1],size:style.size}}>
     <View className="flex-1 bg-paper dark:bg-paper-dark" style={{ paddingTop: insets.top }}>
       <View className="flex-row items-center border-b border-line bg-card px-2 py-2 dark:border-line-dark dark:bg-card-dark">
@@ -601,7 +611,7 @@ function ChatView({
           ) : null}
         </View>
 
-        <MessageInput onMic={composer?.kind==="edit"?undefined:()=>mic.current?.()}
+        <MessageInput onSticker={composer?.kind==="edit"?undefined:()=>shelf.open()} onMic={composer?.kind==="edit"?undefined:()=>mic.current?.()}
           extras={composer?.kind !== 'edit' ? <ChatTools
             uid={uid} couple={coupleId} text={composer ? '' : text} {...style}
             mic={mic} aspect={aspect} wallpaper={wallpaper} background={uri=>{
@@ -684,6 +694,14 @@ function ChatView({
       />
       <ChatSettingsSheet visible={settingsOpen} uid={uid} onClose={() => setSettingsOpen(false)} />
     </View>
+      {focused && shelf.visible && <StickerPicker shelf={shelf} send={id=>{
+        const error=chat.send('💟 Sticker',composer?.kind==='reply'?composer.message.id:null,undefined,id);
+        if(error){Alert.alert(error);return;}
+        shelf.used(id);
+        setComposer(null);
+        scrollToBottom();
+      }}/>}
     </StyleContext.Provider>
+    </StickerContext.Provider>
   );
 }

@@ -42,6 +42,7 @@ export const toMessage = (r: Row): ChatMessage => ({
   coupleId: r.couple_id,
   senderId: r.sender_id,
   type: r.message_type,
+  sticker: r.message_type === "text" && typeof r.media_meta?.sticker === "string" ? r.media_meta.sticker : undefined,
   media: r.media_path ? { type: r.message_type, path: r.media_path, once: r.once_only, cover:r.once_only?undefined:r.media_meta?.cover, duration: r.media_meta?.duration } : undefined,
   body: r.body,
   replyToId: r.reply_to_id,
@@ -105,7 +106,7 @@ export async function insertMessage(o: ChatOutboxItem): Promise<ChatMessage> {
       sender_id: o.senderId,
       message_type: o.media?.type ?? 'text',
       media_path: o.media?.path ?? null,
-      media_meta: o.media ? { duration: o.media.duration, once: !!o.media.once, cover:o.media.once?undefined:o.media.cover } : null,
+      media_meta: o.sticker ? { sticker: o.sticker } : o.media ? { duration: o.media.duration, once: !!o.media.once, cover:o.media.once?undefined:o.media.cover } : null,
       body: o.body,
       reply_to_id: o.replyToId,
     })

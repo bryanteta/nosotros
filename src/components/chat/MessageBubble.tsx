@@ -1,3 +1,4 @@
+import { StickerMessage } from './Stickers';
 import { Ionicons } from '@expo/vector-icons';
 import React, { memo, useEffect, useMemo, useRef } from 'react';
 import { Animated, Linking, PanResponder, Pressable, Text, View } from 'react-native';
@@ -138,8 +139,8 @@ function MessageBubbleBase(props: Props) {
           <View
             style={{
               minWidth: 64,
-              backgroundColor: deleted ? 'transparent' : bubbleBg,
-              borderWidth: deleted || !mine ? 1 : 0,
+              backgroundColor: deleted || m.sticker ? 'transparent' : bubbleBg,
+              borderWidth: m.sticker && !deleted ? 0 : deleted || !mine ? 1 : 0,
               borderColor: colors.line,
               paddingHorizontal: 12,
               paddingTop: 8,
@@ -155,7 +156,7 @@ function MessageBubbleBase(props: Props) {
               style={{
                 borderLeftWidth: 3,
                 borderLeftColor: mine ? 'rgba(255,255,255,0.8)' : colors.coral,
-                backgroundColor: mine ? 'rgba(0,0,0,0.12)' : isDark ? 'rgba(255,255,255,0.05)' : colors.paper,
+                backgroundColor: m.sticker ? bubbleBg : mine ? 'rgba(0,0,0,0.12)' : isDark ? 'rgba(255,255,255,0.05)' : colors.paper,
                 borderRadius: 8,
                 paddingHorizontal: 8,
                 paddingVertical: 5,
@@ -179,7 +180,7 @@ function MessageBubbleBase(props: Props) {
               <Ionicons name="ban-outline" size={14} color={colors.muted} />
               <Text style={{ color: colors.muted, fontStyle: 'italic', fontSize: 14, marginLeft: 6 }}>Este mensaje fue eliminado</Text>
             </View>
-          ) : (
+          ) : m.sticker ? <StickerMessage id={m.sticker}/> : (
             <Text style={{ color: textColor, fontSize: style.size, lineHeight: style.size + 6 }}>
               {splitLinks(m.body ?? '').map((part, i) =>
                 part.url ? (
@@ -198,7 +199,7 @@ function MessageBubbleBase(props: Props) {
             </Text>
           )}
 
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', marginTop: 2 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', marginTop: 2, ...(m.sticker && !deleted ? {backgroundColor:bubbleBg, borderRadius:10,paddingHorizontal:7,alignSelf:'flex-end' as const}: {}) }}>
             {!!m.expiresAt && <Ionicons name="time-outline" size={13} color={metaColor} style={{marginRight:4}}/>}
             {favorite ? <Ionicons name="star" size={11} color={metaColor} style={{ marginRight: 4 }} /> : null}
             {m.editedAt && !deleted ? <Text style={{ color: metaColor, fontSize: 11, marginRight: 4 }}>Editado</Text> : null}

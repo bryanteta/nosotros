@@ -28,6 +28,7 @@ export interface ChatMessage {
   coupleId: string;
   senderId: string;
   type: ChatMessageType;
+  sticker?: string;
   media?: import('../services/chatMedia').Media;
   body: string | null;
   replyToId: string | null;
@@ -49,6 +50,7 @@ export interface ChatOutboxItem {
   replyToId: string | null;
   createdAt: number;
   attempts: number;
+  sticker?: string;
   media?: import('../services/chatMedia').Media;
   error?: string;
   /** true cuando el servidor lo rechazó por un motivo que no se arregla reintentando solo */
