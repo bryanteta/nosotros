@@ -2,6 +2,7 @@
  * Estado completo de la conversación: mensajes (caché + servidor + cola local),
  * tiempo real, paginación, reconexión, reacciones, favoritos, entregado/leído.
  */
+import { coalesce } from '../services/coalesce';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import {
@@ -160,11 +161,7 @@ export function useChat(params: { coupleId: string; uid: string; partnerId: stri
   }, [coupleId, uid, addServer, loadReactionsFor]);
 
   // ─── Cola de salida ───────────────────────────────────────────────────────
-  const inFlight=useRef<Promise<void>|null>(null);
-  const sync=useCallback(()=>{
-    if(!inFlight.current)inFlight.current=synchronize().finally(()=>{inFlight.current=null});
-    return inFlight.current;
-  },[synchronize]);
+  const sync=useMemo(()=>coalesce(synchronize),[synchronize]);
 
   const flush = useCallback(async () => {
     if (flushing.current || !outboxLoaded.current) return;

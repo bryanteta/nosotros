@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.0 · versionCode 5
+
+- Incluye en el binario: capturas compartidas, stickers, chat más fluido, visor de fotos, presencia opcional, lectura por visibilidad y sincronización paginada.
+- La presencia ("En línea y última conexión") necesita la migración `20261223_006_presence.sql`.
+- Corregido: al reconectar durante otra sincronización se podía perder un mensaje hasta la siguiente.
+
 ## Capturas compartidas, fluidez del chat y visor de fotos
 
 - **Capturas para los dos:** la protección de capturas se guarda también en el perfil y cada teléfono aplica la opción más estricta entre la suya y la de su pareja. Requiere la migración `20261222_005_capture_shared.sql` y la versión nueva en ambos teléfonos.
