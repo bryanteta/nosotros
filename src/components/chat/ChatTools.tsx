@@ -62,7 +62,10 @@ type Asset = {
   duration?: number;
   width?: number;
 };
+type Signal=(activity:import('../../services/chatPresence').Activity|null)=>void;
 type Props = {
+  signal:Signal;
+  onPanel:(open:boolean)=>void;
   uid: string;
   couple: string;
   text: string;
@@ -223,6 +226,10 @@ export function ChatTools(props: Props) {
     setPanel('voice');
   }, []);
   const [panel, setPanel] = useState('');
+  useEffect(()=>{
+    props.onPanel(!!panel);
+    return ()=>props.onPanel(false);
+  },[panel,props.onPanel]);
   useEffect(() => {
     if (locked && panel === 'voice') {setQuick(false);setPanel('');}
   }, [locked, panel]);
@@ -232,6 +239,13 @@ export function ChatTools(props: Props) {
   const [hours, setHours] = useState<number | null>(null);
   const [hd, setHd] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
+  const uploading=progress===null?null:files[0]?.type;
+  useEffect(()=>{
+    if(!uploading||once)return;
+    props.signal(uploading);
+    const t=setInterval(()=>props.signal(uploading),3000);
+    return ()=>{clearInterval(t);props.signal(null)};
+  },[uploading,once,props.signal]);
   const abort = useRef<AbortController | null>(null);
   const [date, setDate] = useState(new Date());
   const [time, setTime] = useState('20:00');
@@ -797,7 +811,7 @@ export function ChatTools(props: Props) {
           </>
         )}
         {panel === 'voice' && (
-          <Recorder quick={quick}
+          <Recorder signal={props.signal} quick={quick}
             cancel={close}
             ready={(a) => {
               setFiles([a]);
@@ -903,12 +917,18 @@ export function ChatTools(props: Props) {
   );
 }
 
-function Recorder({ ready, cancel, quick }: { quick:boolean; ready: (a: Asset) => void; cancel: () => void }) {
+function Recorder({ ready, cancel, quick, signal }: { signal:Signal;quick:boolean; ready: (a: Asset) => void; cancel: () => void }) {
   const recorder = useAudioRecorder({ ...RecordingPresets.HIGH_QUALITY, isMeteringEnabled: true }, (status) => {
     if (status.isFinished && status.url && !busy.current && live.current && !status.hasError)
       ready({ uri: status.url, type: 'voice', duration: 300 });
   });
   const state = useAudioRecorderState(recorder, 200);
+  useEffect(()=>{
+    if(!state.isRecording)return;
+    signal('recording');
+    const t=setInterval(()=>signal('recording'),3000);
+    return ()=>{clearInterval(t);signal(null)};
+  },[state.isRecording,signal]);
   const [wave, setWave] = useState<number[]>([]);
   useEffect(() => {
     if (state.isRecording && state.metering != null)

@@ -1,3 +1,4 @@
+import {parseActivity,type Activity} from './chatPresence';
 /**
  * Acceso a Supabase para el chat. La seguridad real está en RLS y en las
  * funciones de supabase/migrations/20261220_001_chat.sql: aquí solo se llama.
@@ -78,17 +79,29 @@ export async function fetchPage(coupleId: string, before?: ChatMessage | null): 
 }
 
 /** Lo que llegó o cambió desde `sinceMs` (tras una reconexión). */
-export async function fetchChangedSince(coupleId: string, sinceMs: number): Promise<ChatMessage[]> {
-  const { data, error } = await supabase
-    .from('chat_messages')
-    .select(MESSAGE_COLUMNS)
-    .eq('couple_id', coupleId)
-    .gte('updated_at', ISO(sinceMs - 5_000))
-    .order('created_at', { ascending: false })
-    .limit(500);
-  if (error) fail(error, 'sincronizar');
-  return (data ?? []).map(toMessage);
+export async function serverTime(){
+  const {data,error}=await supabase.rpc('chat_sync_time');
+  return error ? 0 : Date.parse(data)||0;
 }
+
+export async function fetchChangedSince(coupleId:string,sinceMs:number,untilMs:number):Promise<ChatMessage[]> {
+  const result:ChatMessage[]=[];
+  let cursor:Row|undefined;
+  for(;;){
+    let query=supabase.from('chat_messages').select(MESSAGE_COLUMNS)
+      .eq('couple_id',coupleId).gte('updated_at',ISO(sinceMs-5000)).lte('updated_at',ISO(untilMs+1))
+      .order('updated_at').order('id').limit(300);
+    if(cursor) query=query.or(`updated_at.gt.${cursor.updated_at},and(updated_at.eq.${cursor.updated_at},id.gt.${cursor.id})`);
+    const {data,error}=await query;
+    if(error)fail(error,'sincronizar');
+    if(!data?.length)break;
+    result.push(...data.map(toMessage));
+    cursor=data[data.length-1];
+    if(data.length<300)break;
+  }
+  return result;
+}
+
 
 export async function fetchMessage(id: string): Promise<ChatMessage | null> {
   const { data, error } = await supabase.from('chat_messages').select(MESSAGE_COLUMNS).eq('id', id).maybeSingle();
@@ -191,15 +204,17 @@ export async function fetchReactions(coupleId: string, messageIds: string[]): Pr
   const ids = messageIds.filter((id) => !id.startsWith('local:'));
   const map: ChatReactionsMap = {};
   if (!ids.length) return map;
-  const { data, error } = await supabase
-    .from('chat_reactions')
-    .select('message_id, user_id, emoji')
-    .eq('couple_id', coupleId)
-    .in('message_id', ids)
-    .not('emoji', 'is', null);
-  if (error) fail(error, 'reacciones');
-  for (const r of data ?? []) {
-    (map[r.message_id] ??= {})[r.user_id] = r.emoji;
+  for (let offset=0;offset<ids.length;offset+=80) {
+    const { data, error } = await supabase
+      .from('chat_reactions')
+      .select('message_id, user_id, emoji')
+      .eq('couple_id', coupleId)
+      .in('message_id', ids.slice(offset,offset+80))
+      .not('emoji', 'is', null);
+    if (error) fail(error, 'reacciones');
+    for (const r of data ?? []) {
+      (map[r.message_id] ??= {})[r.user_id] = r.emoji;
+    }
   }
   return map;
 }
@@ -242,9 +257,11 @@ export async function fetchReadStates(coupleId: string): Promise<ChatReadState[]
  * 0 = se cerró; undefined = no cambia.
  */
 export async function markChat(deliveredMs: number | null, readMs: number | null, activeSeconds?: number): Promise<void> {
+  // PostgreSQL conserva microsegundos que Date.parse descarta al leer el mensaje.
+  const endOfMs=(ms:number)=>ISO(ms).replace('Z','999Z');
   const { error } = await supabase.rpc('chat_mark', {
-    delivered_until: deliveredMs ? ISO(deliveredMs) : null,
-    read_until: readMs ? ISO(readMs) : null,
+    delivered_until: deliveredMs ? endOfMs(deliveredMs) : null,
+    read_until: readMs ? endOfMs(readMs) : null,
     active_seconds: activeSeconds ?? null,
   });
   if (error) throw new Error(`marcar: ${error.message}`);
@@ -346,8 +363,9 @@ export function subscribeChat(coupleId: string, h: ChatRealtimeHandlers): Unsubs
 
 export interface ChatRoom {
   spark: (value:Spark|null)=>Promise<boolean>;
-  setTyping: (typing: boolean) => void;
-  leave: () => void;
+  signal: (activity: Activity|null) => void;
+  visible:(value:boolean)=>void;
+  leave: () => Promise<unknown>;
 }
 
 /**
@@ -357,10 +375,11 @@ export interface ChatRoom {
 export function joinChatRoom(
   coupleId: string,
   uid: string,
-  onPartnerTyping: (typing: boolean) => void,
+  onPartnerTyping: (activity: Activity|null) => void,
   onPartnerHere: (here: boolean) => void,
   partnerId:string | undefined,
   onSpark:(peer:Spark|null)=>void,
+  visible:boolean,
 ): ChatRoom {
   let channel: RealtimeChannel | null = supabase.channel(`chat:${coupleId}`, {
     config: { private: true, broadcast: { self: false }, presence: { key: uid } },
@@ -368,42 +387,55 @@ export function joinChatRoom(
   let joined = false;
   channel
     .on('broadcast', { event: 'typing' }, ({ payload }) => {
-      const p = payload as { uid?: string; typing?: boolean };
-      if (p?.uid && p.uid !== uid) onPartnerTyping(!!p.typing);
+      if (channel && partnerId && payload?.uid === partnerId)
+        onPartnerTyping(parseActivity(payload.activity) ?? (payload.typing === true ? 'typing' : null));
     })
     .on('presence', { event: 'sync' }, () => {
+      if(!channel)return;
       const state = channel?.presenceState<{spark?:unknown}>() ?? {};
       const peers=partnerId?state[partnerId]??[]:[];
       onPartnerHere(peers.length>0);
+      if(!peers.length)onPartnerTyping(null);
       onSpark(peers.map(p=>p.spark).find(validSpark)??null);
     })
     .subscribe(async (status) => {
+      if(!channel)return;
       if (status === 'SUBSCRIBED') {
         joined = true;
-        await channel?.track({ at: Date.now() }).catch(() => undefined);
+        if(visible)await channel?.track({ at: Date.now() }).catch(() => undefined);
       } else {
         joined = false;
         onPartnerHere(false);
+        onPartnerTyping(null);
         onSpark(null);
       }
     });
   return {
     spark: async (value) => {
-      if(!joined||!channel)return false;
+      if(!visible||!joined||!channel)return false;
       try{return (await channel.track({at:Date.now(),spark:value}))==='ok';}
       catch{return false;}
     },
-    setTyping: (typing) => {
-      if (!channel || !joined) return;
-      void channel.send({ type: 'broadcast', event: 'typing', payload: { uid, typing } }).catch(() => undefined);
+    visible: (value)=>{
+      if(visible===value)return;
+      visible=value;
+      if(!joined||!channel)return;
+      if(value)void channel.track({at:Date.now()});
+      else void channel.untrack();
     },
-    leave: () => {
+    signal: (activity) => {
+      if(!visible && activity)return;
+      const typing=activity==="typing"||activity==="reply";
+      if (!channel || !joined) return;
+      void channel.send({ type: 'broadcast', event: 'typing', payload: { uid, typing, activity } }).catch(() => undefined);
+    },
+    leave: async () => {
       if (!channel) return;
       const c = channel;
       channel = null;
       if (joined) void c.send({ type: 'broadcast', event: 'typing', payload: { uid, typing: false } }).catch(() => undefined);
       void c.untrack().catch(() => undefined);
-      void supabase.removeChannel(c);
+      return supabase.removeChannel(c);
     },
   };
 }

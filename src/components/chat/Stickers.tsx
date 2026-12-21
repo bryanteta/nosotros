@@ -35,6 +35,7 @@ type Catalog = { items: Map<string, Sticker>; resolve: ReturnType<typeof imageCa
 export const StickerContext = createContext<Catalog | null>(null);
 const warn = (e: unknown) =>
   Alert.alert('Stickers', e instanceof Error ? e.message : 'No se pudo completar. Inténtalo de nuevo.');
+let channelId=0;
 const shared = 'Nuestros';
 const tabs = ['Recientes', 'Favoritos', 'Amor', 'Risas', 'Chispa', 'Avatares', shared];
 
@@ -83,9 +84,8 @@ export function useStickers(uid: string, couple: string, focused: boolean) {
   }, [couple]);
   useEffect(() => {
     if (!focused) return;
-    void refresh();
     const channel = supabase
-      .channel('stickers-' + couple)
+      .channel('stickers-' + couple+'-'+(++channelId))
       .on(
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'chat_stickers', filter: 'couple_id=eq.' + couple },
@@ -95,7 +95,7 @@ export function useStickers(uid: string, couple: string, focused: boolean) {
         set((prev) => prev.filter((s) => s.id !== old.id)),
       )
       .subscribe((status) => {
-        if (status === 'SUBSCRIBED') void refresh();
+        if (status === 'SUBSCRIBED' || status === 'CHANNEL_ERROR') void refresh();
       });
     return () => {
       generation.current++;

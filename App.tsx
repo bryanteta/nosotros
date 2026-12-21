@@ -1,3 +1,4 @@
+import { PresenceProvider } from "./src/context/PresenceContext";
 import "./global.css";
 import React from "react";
 import {
@@ -32,12 +33,12 @@ export default function App() {
           <AppLockProvider>
             <AuthProvider>
               <CoupleProvider>
-                <ChatUnreadProvider>
+                <PresenceProvider><ChatUnreadProvider>
                   <RootNavigator />
                   <PokeToast />
                   <ActivityToast />
                   <OutsideAlert />
-                </ChatUnreadProvider>
+                </ChatUnreadProvider></PresenceProvider>
               </CoupleProvider>
             </AuthProvider>
           </AppLockProvider>

@@ -8,7 +8,7 @@ import {
   ChatRejectedError,
   deleteForBoth,
   editMessage,
-  fetchChangedSince,
+  fetchChangedSince,serverTime,
   fetchFavoriteIds,
   fetchHiddenIds,
   fetchPage,
@@ -31,8 +31,8 @@ const MAX_AUTO_ATTEMPTS = 8;
 
 export type ChatConnection = 'connecting' | 'online' | 'offline';
 
-export function useChat(params: { coupleId: string; uid: string; partnerId: string | null; focused: boolean }) {
-  const { coupleId, uid, partnerId, focused } = params;
+export function useChat(params: { coupleId: string; uid: string; partnerId: string | null; focused: boolean; readThrough:number }) {
+  const { coupleId, uid, partnerId, focused,readThrough } = params;
 
   const [serverMessages, setServerMessages] = useState<ChatMessage[]>([]);
   const [outbox, setOutbox] = useState<ChatOutboxItem[]>([]);
@@ -64,8 +64,8 @@ export function useChat(params: { coupleId: string; uid: string; partnerId: stri
     (async () => {
       const [cached, queued] = await Promise.all([loadCachedMessages(uid, coupleId), loadOutbox(uid, coupleId)]);
       if (cancelled) return;
-      if (cached.length) {
-        setServerMessages(cached);
+      if (cached.length && !lastSyncAt.current) {
+        setServerMessages(prev=>mergeMessages(cached,prev));
         setLoadingInitial(false);
       }
       outboxRef.current = queued;
@@ -116,11 +116,11 @@ export function useChat(params: { coupleId: string; uid: string; partnerId: stri
   );
 
   /** Sincroniza: primera página o lo cambiado desde la última vez. */
-  const sync = useCallback(async () => {
+  const synchronize = useCallback(async () => {
     try {
-      const startedAt = Date.now();
+      const startedAt = await serverTime();
       let msgs: ChatMessage[];
-      if (!lastSyncAt.current) {
+      if (!lastSyncAt.current || !startedAt) {
         msgs = await fetchPage(coupleId);
         if (!alive.current) return;
         // La primera página reemplaza la caché (podría tener mensajes borrados)
@@ -135,7 +135,7 @@ export function useChat(params: { coupleId: string; uid: string; partnerId: stri
         setHidden(hid);
         setFavorites(fav);
       } else {
-        msgs = await fetchChangedSince(coupleId, lastSyncAt.current);
+        msgs = await fetchChangedSince(coupleId, lastSyncAt.current,startedAt);
         if (!alive.current) return;
         const states = await fetchReadStates(coupleId);
         if (!alive.current) return;
@@ -147,6 +147,7 @@ export function useChat(params: { coupleId: string; uid: string; partnerId: stri
       }
       addServer(msgs);
       lastSyncAt.current = startedAt;
+      setConnection("online");
       setError(null);
       setLoadingInitial(false);
       void loadReactionsFor(msgs.length ? msgs : serverRef.current.slice(0, CHAT_PAGE_SIZE));
@@ -159,6 +160,12 @@ export function useChat(params: { coupleId: string; uid: string; partnerId: stri
   }, [coupleId, uid, addServer, loadReactionsFor]);
 
   // ─── Cola de salida ───────────────────────────────────────────────────────
+  const inFlight=useRef<Promise<void>|null>(null);
+  const sync=useCallback(()=>{
+    if(!inFlight.current)inFlight.current=synchronize().finally(()=>{inFlight.current=null});
+    return inFlight.current;
+  },[synchronize]);
+
   const flush = useCallback(async () => {
     if (flushing.current || !outboxLoaded.current) return;
     flushing.current = true;
@@ -241,20 +248,24 @@ export function useChat(params: { coupleId: string; uid: string; partnerId: stri
   }, [serverMessages, loadingInitial, uid, coupleId]);
 
   // ─── Leído / "tengo el chat abierto" ──────────────────────────────────────
-  const latestPartnerAt = useMemo(
-    () => serverMessages.find((m) => m.senderId !== uid)?.createdAt ?? 0,
-    [serverMessages, uid],
-  );
-  useEffect(() => {
-    if (!focused) return;
-    const active = () => AppState.currentState === 'active';
-    const beat = () => {
-      if (active()) void markChat(latestPartnerAt || null, latestPartnerAt || null, 60).catch(() => undefined);
+  const visibleRead=useRef(0);
+  visibleRead.current=readThrough;
+  useEffect(()=>{
+    if(!focused)return;
+    const beat=()=>{
+      if(AppState.currentState==='active')void markChat(null,visibleRead.current||null,60).catch(()=>{});
     };
     beat();
-    const t = setInterval(beat, 45_000);
-    return () => clearInterval(t);
-  }, [focused, latestPartnerAt]);
+    const t=setInterval(beat,45000);
+    return ()=>clearInterval(t);
+  },[focused,connection]);
+  useEffect(()=>{
+    if(!focused||!readThrough)return;
+    const t=setTimeout(()=>{
+      if(AppState.currentState==='active')void markChat(null,readThrough).catch(()=>{});
+    },150);
+    return ()=>clearTimeout(t);
+  },[focused,readThrough]);
   useEffect(() => {
     if (!focused) return;
     return () => {

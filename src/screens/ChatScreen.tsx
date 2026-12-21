@@ -1,3 +1,4 @@
+import {openRoom} from '../services/roomLifetime';
 import { StickerContext, StickerPicker, useStickers } from '../components/chat/Stickers';
 import { canMakeSticker } from '../services/stickerLogic';
 import { Ionicons } from '@expo/vector-icons';
@@ -39,7 +40,8 @@ import { MessageBubble, type QuotedMessage } from '../components/chat/MessageBub
 import { type ComposerContext, MessageInput } from '../components/chat/MessageInput';
 import { Button, Txt } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
-import { useAppLock } from '../context/AppLockContext';
+import { usePresence } from '../context/PresenceContext';
+import {actions, lastSeenLabel, visibleRead, type Activity} from '../services/chatPresence';
 import { useCouple } from '../context/CoupleContext';
 import { useTheme } from '../context/ThemeContext';
 import { useChat } from '../hooks/useChat';
@@ -92,8 +94,30 @@ function ChatView({
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   // Bloqueada, la app no cuenta como "en el chat": no marca leídos ni oculta avisos
-  const { locked } = useAppLock();
-  const focused = useIsFocused() && !locked;
+  const presence=usePresence();
+  const focused = useIsFocused() && presence.active;
+  const shelf = useStickers(uid,coupleId,focused);
+  const [selected, setSelected] = useState<ChatMessage | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [panelOpen,setPanelOpen]=useState(false);
+  const canRead=focused&&!menuOpen&&!selected&&!searchOpen&&!settingsOpen&&!shelf.visible&&!panelOpen;
+  const [readThrough,read]=useState(0);
+  const visible=useRef(0);
+  const viewing=useRef(canRead);
+  viewing.current=canRead;
+  const visibility=useRef({minimumViewTime:450,viewAreaCoveragePercentThreshold:35}).current;
+  const viewed=useCallback(({viewableItems}:{viewableItems:{item:ChatRow}[]})=>{
+    const at=visibleRead(viewableItems.map(v=>v.item),uid);
+    visible.current=at;
+    if(viewing.current && at)read(prev=>Math.max(prev,at));
+  },[uid]);
+  useEffect(()=>{
+    if(!canRead)return;
+    const t=setTimeout(()=>read(prev=>Math.max(prev,visible.current)),450);
+    return ()=>clearTimeout(t);
+  },[canRead]);
   useCaptureGuard('chat');
   const prefKey = 'nosotros.chat.style.' + uid + '.' + coupleId;
   const [pin,setPin]=useState('');
@@ -120,8 +144,7 @@ function ChatView({
   // Valor estable: si cambia en cada render, todas las burbujas se repintan con cada letra
   const styleValue = useMemo(() => ({ color: themes[style.index][1], size: style.size }), [style.index, style.size]);
 
-  const shelf = useStickers(uid,coupleId,focused);
-  const chat = useChat({ coupleId, uid, partnerId: partner?.uid ?? null, focused });
+  const chat = useChat({ coupleId, uid, partnerId: partner?.uid ?? null, focused, readThrough });
   // Los callbacks de la lista leen el chat actual sin cambiar de identidad en cada render
   const chatRef = useRef(chat);
   chatRef.current = chat;
@@ -150,33 +173,47 @@ function ChatView({
     }
   },[chat.byId,composer]);
   // ─── Escribiendo / en el chat ─────────────────────────────────────────────
-  const [partnerTyping, setPartnerTyping] = useState(false);
+  const [activity,setActivity]=useState<Activity|null>(null);
+  const partnerTyping=activity==='typing'||activity==='reply';
+  const [now,tick]=useState(Date.now);
+  useEffect(()=>{
+    if(!focused||!presence.seen||presence.online)return;
+    tick(Date.now());
+    const t=setInterval(()=>tick(Date.now()),30000);
+    return ()=>clearInterval(t);
+  },[focused,presence.seen,presence.online]);
   const [spark,setSpark]=useState<Spark|null>(null);
   const [partnerHere, setPartnerHere] = useState(false);
+  const chatVisibility=useRef(presence.chatVisible);
+  chatVisibility.current=presence.chatVisible;
   const room = useRef<ChatRoom | null>(null);
   const typingHide = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => {
     if (!focused) return;
+    return openRoom("chat:"+coupleId,()=>{
     const r = joinChatRoom(
       coupleId,
       uid,
       (typing) => {
-        setPartnerTyping(typing);
+        setActivity(typing);
         if (typingHide.current) clearTimeout(typingHide.current);
         // Si se pierde el "dejó de escribir", se apaga solo
-        if (typing) typingHide.current = setTimeout(() => setPartnerTyping(false), TYPING_SHOW_MS);
+        if (typing) typingHide.current = setTimeout(() => setActivity(null), TYPING_SHOW_MS);
       },
-      setPartnerHere,partner?.uid,setSpark,
+      setPartnerHere,partner?.uid,setSpark,chatVisibility.current,
     );
     room.current = r;
     return () => {
-      r.leave();
+      const ending=r.leave();
       room.current = null;
-      setPartnerTyping(false);
+      setActivity(null);
       setPartnerHere(false);setSpark(null);
       if (typingHide.current) clearTimeout(typingHide.current);
+      return ending;
     };
+    });
   }, [focused, coupleId, uid,partner?.uid]);
+  useEffect(()=>{room.current?.visible(presence.chatVisible)},[presence.chatVisible,focused]);
 
   const lastTypingSent = useRef(0);
   const typingIdle = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -184,9 +221,15 @@ function ChatView({
     if (typingIdle.current) clearTimeout(typingIdle.current);
     if (lastTypingSent.current) {
       lastTypingSent.current = 0;
-      room.current?.setTyping(false);
+      room.current?.signal(null);
     }
   }, []);
+  const signal=useCallback((value:Activity|null)=>{
+    if(!focused||!presence.chatVisible||!presence.activity)return;
+    stopTyping();
+    room.current?.signal(value);
+  },[focused,presence.chatVisible,presence.activity,stopTyping]);
+  useEffect(()=>{if(!focused||!presence.activity||!presence.chatVisible)stopTyping()},[focused,presence.activity,presence.chatVisible,stopTyping]);
   const onChangeText = (t: string) => {
     setText(t);
     if (composer?.kind === 'edit') return;
@@ -195,9 +238,9 @@ function ChatView({
       return;
     }
     const now = Date.now();
-    if (now - lastTypingSent.current > TYPING_THROTTLE_MS) {
+    if (focused && presence.chatVisible && presence.activity && now - lastTypingSent.current > TYPING_THROTTLE_MS) {
       lastTypingSent.current = now;
-      room.current?.setTyping(true);
+      room.current?.signal(composer?.kind==='reply'?'reply':'typing');
     }
     if (typingIdle.current) clearTimeout(typingIdle.current);
     typingIdle.current = setTimeout(stopTyping, TYPING_IDLE_MS);
@@ -286,12 +329,8 @@ function ChatView({
 
   // ─── Acciones ─────────────────────────────────────────────────────────────
   const input = useRef<TextInput>(null);
-  const [selected, setSelected] = useState<ChatMessage | null>(null);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [searchOpen, setSearchOpen] = useState(false);
   const [searchFavorites, setSearchFavorites] = useState(false);
   const notHidden = useCallback((m: ChatMessage) => !chat.hidden.has(m.id), [chat.hidden]);
-  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const fail = (title: string) => (e: Error) => Alert.alert(title, e.message);
 
@@ -470,19 +509,13 @@ function ChatView({
   const loadOlder = useCallback(() => void chatRef.current.loadOlder(), []);
 
   // ─── Encabezado ───────────────────────────────────────────────────────────
-  const statusLine = partnerTyping
-    ? 'escribiendo…'
-    : chat.connection === 'offline'
-      ? chat.pendingCount
-        ? `Sin conexión · ${chat.pendingCount} por enviar`
-        : 'Sin conexión'
-      : chat.pendingCount
-        ? 'Enviando…'
-        : partnerHere
-          ? 'En el chat'
-          : chat.connection === 'connecting'
-            ? 'Conectando…'
-            : '';
+  const offline=chat.connection==='offline';
+  const statusLine = offline ? (chat.pendingCount ? `Sin conexión · ${chat.pendingCount} por enviar` : 'Sin conexión')
+    : chat.connection==='connecting' ? 'Conectando…'
+    : activity ? actions[activity]
+    : partnerHere ? 'Aquí contigo'
+    : presence.online ? 'En línea'
+    : chat.pendingCount ? 'Enviando…' : lastSeenLabel(presence.seen,now);
 
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   // Android con edge-to-edge no redimensiona la ventana: se deja el hueco del teclado a mano
@@ -518,16 +551,18 @@ function ChatView({
           <AvatarFace avatarId={partner?.avatarId} mood={partner?.currentMood} size={40} />
         </View>
         <View className="flex-1">
-          <Txt className="text-[17px] font-semibold" numberOfLines={1}>
+          <View className="flex-row items-center">
+          {!offline && (partnerHere||presence.online) && <View style={{width:8,height:8,borderRadius:4,backgroundColor:colors.teal,marginRight:6}}/>}
+          <Txt style={{flexShrink:1}} className="text-[17px] font-semibold"  numberOfLines={1}>
             {partnerName}
-          </Txt>
+          </Txt></View>
           {statusLine ? (
-            <Text style={{ fontSize: 12, color: partnerTyping || partnerHere ? colors.teal : chat.connection === 'offline' ? colors.coral : colors.muted }} numberOfLines={1}>
+            <Text style={{ fontSize: 12, color: offline ? colors.coral : activity || partnerHere || presence.online ? colors.teal : colors.muted }} numberOfLines={1}>
               {statusLine}
             </Text>
           ) : null}
         </View>
-        {focused&&<Chispa room={room} peer={spark} here={partnerHere}/>}
+        {focused&&presence.chatVisible&&<Chispa room={room} peer={spark} here={partnerHere}/>}
         <Pressable onPress={() => { setSearchFavorites(false); setSearchOpen(true); }} hitSlop={6} accessibilityLabel="Buscar en el chat" className="h-10 w-10 items-center justify-center rounded-full active:opacity-60">
           <Ionicons name="search" size={21} color={colors.ink} />
         </Pressable>
@@ -569,7 +604,9 @@ function ChatView({
               </Txt>
             </Pressable>
           ) : (
-            <FlatList
+            <FlatList<ChatRow>
+              viewabilityConfig={visibility}
+              onViewableItemsChanged={viewed}
               ref={list}
               data={rows}
               inverted
@@ -590,7 +627,7 @@ function ChatView({
                 setTimeout(() => list.current?.scrollToIndex({ index: info.index, animated: true, viewPosition: 0.5 }), 250);
               }}
               contentContainerStyle={{ paddingVertical: 10 }}
-              ListHeaderComponent={partnerTyping ? <TypingIndicator name={partnerName} /> : null}
+              ListHeaderComponent={!offline && partnerTyping ? <TypingIndicator name={partnerName} /> : null}
               ListFooterComponent={
                 chat.loadingOlder ? (
                   <ActivityIndicator color={colors.teal} style={{ marginVertical: 12 }} />
@@ -623,7 +660,7 @@ function ChatView({
         </View>
 
         <MessageInput onSticker={composer?.kind==="edit"?undefined:()=>shelf.open()} onMic={composer?.kind==="edit"?undefined:()=>mic.current?.()}
-          extras={composer?.kind !== 'edit' ? <ChatTools
+          extras={composer?.kind !== 'edit' ? <ChatTools signal={signal} onPanel={setPanelOpen}
             uid={uid} couple={coupleId} text={composer ? '' : text} {...style}
             mic={mic} aspect={aspect} wallpaper={wallpaper} background={uri=>{
               setWallpaper(uri);(uri?AsyncStorage.setItem(prefKey+'.wall',JSON.stringify(uri)):AsyncStorage.removeItem(prefKey+'.wall')).catch(()=>Alert.alert('No se pudo guardar el fondo.'));
@@ -670,7 +707,7 @@ function ChatView({
         {[
           { label: 'Buscar en el chat', icon: 'search' as const, run: () => { setSearchFavorites(false); setSearchOpen(true); } },
           { label: 'Mensajes favoritos', icon: 'star-outline' as const, run: () => { setSearchFavorites(true); setSearchOpen(true); } },
-          { label: 'Notificaciones del chat', icon: 'notifications-outline' as const, run: () => setSettingsOpen(true) },
+          { label: 'Privacidad y avisos', icon: 'notifications-outline' as const, run: () => setSettingsOpen(true) },
         ].map((o) => (
           <Pressable
             key={o.label}
@@ -706,6 +743,7 @@ function ChatView({
       <ChatSettingsSheet visible={settingsOpen} uid={uid} onClose={() => setSettingsOpen(false)} />
     </View>
       {focused && shelf.visible && <StickerPicker shelf={shelf} send={id=>{
+        stopTyping();
         const error=chat.send('💟 Sticker',composer?.kind==='reply'?composer.message.id:null,undefined,id);
         if(error){Alert.alert(error);return;}
         shelf.used(id);

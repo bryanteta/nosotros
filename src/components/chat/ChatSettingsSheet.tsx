@@ -1,3 +1,4 @@
+import { usePresence } from '../../context/PresenceContext';
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, Switch, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
@@ -18,6 +19,7 @@ function mutedLabel(until: number | null): string | null {
 
 /** Preferencias de notificación del chat (se guardan en el servidor, que es quien envía las push). */
 export function ChatSettingsSheet({ visible, uid, onClose }: { visible: boolean; uid: string; onClose: () => void }) {
+  const presence=usePresence();
   const { colors } = useTheme();
   const [prefs, setPrefs] = useState<ChatPreferences>(DEFAULT_CHAT_PREFERENCES);
   const [loading, setLoading] = useState(true);
@@ -66,11 +68,14 @@ export function ChatSettingsSheet({ visible, uid, onClose }: { visible: boolean;
   const muted = mutedLabel(prefs.mutedUntil);
 
   return (
-    <BottomSheet visible={visible} onClose={onClose} title="Notificaciones del chat">
+    <BottomSheet visible={visible} onClose={onClose} title="Privacidad y avisos">
       {loading ? (
         <ActivityIndicator color={colors.teal} style={{ marginVertical: 24 }} />
       ) : (
         <View>
+          {row('En línea y última conexión',presence.ready?'Comparte la actividad de la app con tu pareja. Al desactivar se borra la última hora.':'Sin conexión al servicio de presencia',presence.share,presence.toggle,!presence.ready||presence.saving)}
+          {row('Aquí contigo','Mostrar que abriste el chat en este teléfono. También permite Chispa en vivo.',presence.chatVisible,v=>void presence.local({chatVisible:v}))}
+          {row('Actividad del chat','Mostrar escritura, grabación y envíos en este teléfono.',presence.activity && presence.chatVisible,v=>void presence.local({activity:v}),!presence.chatVisible)}
           {row('Notificaciones', 'Avisarme cuando llegue un mensaje', prefs.notify, (v) => update({ notify: v }))}
           {row(
             'Mostrar el mensaje',
