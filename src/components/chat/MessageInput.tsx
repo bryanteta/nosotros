@@ -11,6 +11,7 @@ export interface ComposerContext {
 }
 
 interface Props {
+  onMic?: () => void;
   extras?: React.ReactNode;
   value: string;
   onChangeText: (t: string) => void;
@@ -22,7 +23,7 @@ interface Props {
 
 /** Barra de escritura: multilínea con altura dinámica, respuesta/edición y enviar. */
 export const MessageInput = forwardRef<TextInput, Props>(function MessageInput(
-  { extras, value, onChangeText, onSend, context, onCancelContext, bottomInset },
+  { extras, onMic, value, onChangeText, onSend, context, onCancelContext, bottomInset },
   ref,
 ) {
   const { colors } = useTheme();
@@ -42,14 +43,25 @@ export const MessageInput = forwardRef<TextInput, Props>(function MessageInput(
             className="flex-1 rounded-lg bg-paper px-3 py-2 dark:bg-paper-dark"
             style={{ borderLeftWidth: 3, borderLeftColor: context.kind === 'edit' ? colors.teal : colors.coral }}
           >
-            <Text style={{ color: context.kind === 'edit' ? colors.teal : colors.coral, fontSize: 12, fontWeight: '600' }}>
+            <Text
+              style={{
+                color: context.kind === 'edit' ? colors.teal : colors.coral,
+                fontSize: 12,
+                fontWeight: '600',
+              }}
+            >
               {context.title}
             </Text>
             <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 13 }}>
               {context.body}
             </Text>
           </View>
-          <Pressable onPress={onCancelContext} hitSlop={10} accessibilityLabel="Cancelar" className="ml-2 h-9 w-9 items-center justify-center">
+          <Pressable
+            onPress={onCancelContext}
+            hitSlop={10}
+            accessibilityLabel="Cancelar"
+            className="ml-2 h-9 w-9 items-center justify-center"
+          >
             <Ionicons name="close" size={20} color={colors.muted} />
           </Pressable>
         </View>
@@ -62,7 +74,7 @@ export const MessageInput = forwardRef<TextInput, Props>(function MessageInput(
             ref={ref}
             value={value}
             onChangeText={onChangeText}
-            placeholder="Escribe un mensaje…"
+            placeholder="Mensaje…"
             placeholderTextColor={colors.muted}
             multiline
             maxLength={CHAT_MAX_LENGTH + 50}
@@ -71,19 +83,44 @@ export const MessageInput = forwardRef<TextInput, Props>(function MessageInput(
             style={{ color: colors.ink, fontSize: 16, maxHeight: 132, paddingTop: 10, paddingBottom: 10 }}
           />
         </View>
-        <Pressable
-          onPress={onSend}
-          disabled={!canSend}
-          accessibilityRole="button"
-          accessibilityLabel={context?.kind === 'edit' ? 'Guardar cambios' : 'Enviar'}
-          className="ml-2 h-11 w-11 items-center justify-center rounded-full active:opacity-80"
-          style={{ backgroundColor: canSend ? colors.coral : colors.line }}
-        >
-          <Ionicons name={context?.kind === 'edit' ? 'checkmark' : 'send'} size={19} color="#FFFFFF" style={{ marginLeft: context?.kind === 'edit' ? 0 : 2 }} />
-        </Pressable>
+        {!trimmed && onMic ? (
+          <Pressable
+            onPress={onMic}
+            accessibilityRole="button"
+            accessibilityLabel="Grabar nota de voz"
+            className="ml-2 h-11 w-11 items-center justify-center rounded-full"
+            style={{ backgroundColor: colors.tealDeep }}
+          >
+            <Ionicons name="mic" size={21} color={colors.paper} />
+          </Pressable>
+        ) : (
+          <Pressable
+            onPress={onSend}
+            disabled={!canSend}
+            accessibilityRole="button"
+            accessibilityLabel={context?.kind === 'edit' ? 'Guardar cambios' : 'Enviar'}
+            className="ml-2 h-11 w-11 items-center justify-center rounded-full active:opacity-80"
+            style={{ backgroundColor: canSend ? colors.coral : colors.line }}
+          >
+            <Ionicons
+              name={context?.kind === 'edit' ? 'checkmark' : 'send'}
+              size={19}
+              color="#FFFFFF"
+              style={{ marginLeft: context?.kind === 'edit' ? 0 : 2 }}
+            />
+          </Pressable>
+        )}
       </View>
       {nearLimit ? (
-        <Text style={{ color: tooLong ? colors.coral : colors.muted, fontSize: 11, textAlign: 'right', paddingHorizontal: 18, paddingTop: 2 }}>
+        <Text
+          style={{
+            color: tooLong ? colors.coral : colors.muted,
+            fontSize: 11,
+            textAlign: 'right',
+            paddingHorizontal: 18,
+            paddingTop: 2,
+          }}
+        >
           {value.length.toLocaleString('es')} / {CHAT_MAX_LENGTH.toLocaleString('es')}
         </Text>
       ) : null}

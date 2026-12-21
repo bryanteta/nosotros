@@ -9,7 +9,6 @@ import {
   Alert,
   Dimensions,
   FlatList,
-  Image,
   Keyboard,
   KeyboardAvoidingView,
   type NativeScrollEvent,
@@ -24,6 +23,10 @@ import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AvatarFace } from '../components/Avatar';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import {Chispa} from '../components/chat/Chispa';
+import type {Spark} from '../services/chispa';
+import {Backdrop} from '../components/chat/Wallpaper';
+import {readWallpaper,type Wallpaper} from '../services/chatStyle';
 import { ChatTools, themes, StyleContext } from '../components/chat/ChatTools';
 import { BottomSheet } from '../components/BottomSheet';
 import { DateSeparator, TypingIndicator, UnreadSeparator } from '../components/chat/ChatParts';
@@ -92,11 +95,13 @@ function ChatView({
   useCaptureGuard('chat');
   const prefKey = 'nosotros.chat.style.' + uid + '.' + coupleId;
   const [pin,setPin]=useState('');
-  const [wallpaper,setWallpaper]=useState<string|undefined>();
+  const [wallpaper,setWallpaper]=useState<Wallpaper>();
+  const [aspect,setAspect]=useState(0.65);
+  const mic=useRef<(()=>void)|null>(null);
   useEffect(()=>{
     AsyncStorage.multiGet([prefKey+'.pin',prefKey+'.wall']).then(([[,id],[,uri]])=>{
       if(id)setPin(id);
-      if(uri)setWallpaper(uri);
+      if(uri)setWallpaper(readWallpaper(uri));
     }).catch(()=>{});
   },[prefKey]);
   const [style, setStyle] = useState({index:0,size:16,name:''});
@@ -138,6 +143,7 @@ function ChatView({
   },[chat.byId,composer]);
   // ─── Escribiendo / en el chat ─────────────────────────────────────────────
   const [partnerTyping, setPartnerTyping] = useState(false);
+  const [spark,setSpark]=useState<Spark|null>(null);
   const [partnerHere, setPartnerHere] = useState(false);
   const room = useRef<ChatRoom | null>(null);
   const typingHide = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -152,17 +158,17 @@ function ChatView({
         // Si se pierde el "dejó de escribir", se apaga solo
         if (typing) typingHide.current = setTimeout(() => setPartnerTyping(false), TYPING_SHOW_MS);
       },
-      setPartnerHere,
+      setPartnerHere,partner?.uid,setSpark,
     );
     room.current = r;
     return () => {
       r.leave();
       room.current = null;
       setPartnerTyping(false);
-      setPartnerHere(false);
+      setPartnerHere(false);setSpark(null);
       if (typingHide.current) clearTimeout(typingHide.current);
     };
-  }, [focused, coupleId, uid]);
+  }, [focused, coupleId, uid,partner?.uid]);
 
   const lastTypingSent = useRef(0);
   const typingIdle = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -500,6 +506,7 @@ function ChatView({
             </Text>
           ) : null}
         </View>
+        {focused&&<Chispa room={room} peer={spark} here={partnerHere}/>}
         <Pressable onPress={() => { setSearchFavorites(false); setSearchOpen(true); }} hitSlop={6} accessibilityLabel="Buscar en el chat" className="h-10 w-10 items-center justify-center rounded-full active:opacity-60">
           <Ionicons name="search" size={21} color={colors.ink} />
         </Pressable>
@@ -513,8 +520,8 @@ function ChatView({
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         keyboardVerticalOffset={0}
       >
-        <View style={{ flex: 1, backgroundColor: themes[style.index][1] + '13' }}>
-          {wallpaper&&<Image source={{uri:wallpaper}} style={{position:'absolute',width:'100%',height:'100%',opacity:0.3}}/>}
+        <View style={{ flex: 1, backgroundColor: themes[style.index][1] + '13' }} onLayout={({nativeEvent:{layout}})=>{if(!keyboardOpen&&layout.height>0&&layout.width>0)setAspect(layout.width/layout.height);}}>
+          {wallpaper&&<Backdrop value={wallpaper}/>}
           {!!pin&&!chat.hidden.has(pin)&&!chat.byId.get(pin)?.deletedAt&&<Pressable className="px-4 py-2 bg-card dark:bg-card-dark" onPress={()=>void jumpTo(pin)} onLongPress={()=>{setPin('');void AsyncStorage.removeItem(prefKey+'.pin');}}>
             <Txt numberOfLines={1}>📌 {chat.byId.get(pin)?.body||'Ir al mensaje fijado'}</Txt>
           </Pressable>}
@@ -594,11 +601,11 @@ function ChatView({
           ) : null}
         </View>
 
-        <MessageInput
+        <MessageInput onMic={composer?.kind==="edit"?undefined:()=>mic.current?.()}
           extras={composer?.kind !== 'edit' ? <ChatTools
             uid={uid} couple={coupleId} text={composer ? '' : text} {...style}
-            wallpaper={wallpaper} background={uri=>{
-              setWallpaper(uri);(uri?AsyncStorage.setItem(prefKey+'.wall',uri):AsyncStorage.removeItem(prefKey+'.wall')).catch(()=>Alert.alert('No se pudo guardar el fondo.'));
+            mic={mic} aspect={aspect} wallpaper={wallpaper} background={uri=>{
+              setWallpaper(uri);(uri?AsyncStorage.setItem(prefKey+'.wall',JSON.stringify(uri)):AsyncStorage.removeItem(prefKey+'.wall')).catch(()=>Alert.alert('No se pudo guardar el fondo.'));
             }}
             customize={(index,size,name) => {
               const next={index,size,name:name.trim()};

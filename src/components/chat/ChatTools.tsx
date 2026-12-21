@@ -30,6 +30,8 @@ import { DatePickerField } from '../DatePickerField';
 import { Button, Txt } from '../ui';
 import { supabase } from '../../services/supabase';
 import { upload, type Media } from '../../services/chatMedia';
+import { WallpaperEditor } from './Wallpaper';
+import {wallpaper,type Wallpaper} from '../../services/chatStyle';
 import { clock, Voice, VideoCover } from './MediaView';
 
 export const themes = [
@@ -64,8 +66,10 @@ type Props = {
   uid: string;
   couple: string;
   text: string;
-  wallpaper?: string;
-  background: (uri?: string) => void;
+  wallpaper?: Wallpaper;
+  aspect:number;
+  mic: React.MutableRefObject<(()=>void)|null>;
+  background: (w?: Wallpaper) => void;
   customize: (index: number, size: number, name: string) => void;
   name: string;
   index: number;
@@ -211,9 +215,16 @@ function Label({ children }: { children: string }) {
 export function ChatTools(props: Props) {
   const { colors } = useTheme();
   const { locked } = useAppLock();
+  const [editing,setEditing]=useState<Wallpaper>();
+  const [quick,setQuick]=useState(false);
+  React.useImperativeHandle(props.mic, () => () => {
+    Keyboard.dismiss();
+    setQuick(true);
+    setPanel('voice');
+  }, []);
   const [panel, setPanel] = useState('');
   useEffect(() => {
-    if (locked && panel === 'voice') setPanel('');
+    if (locked && panel === 'voice') {setQuick(false);setPanel('');}
   }, [locked, panel]);
   const [files, setFiles] = useState<Asset[]>([]);
   const [caption, setCaption] = useState('');
@@ -245,6 +256,7 @@ export function ChatTools(props: Props) {
   const close = () => {
     if (working) return;
     abort.current?.abort();
+    setQuick(false);
     setPanel('');
     setFiles([]);
     setCaption('');
@@ -392,6 +404,15 @@ export function ChatTools(props: Props) {
     });
   };
   if (locked) return null;
+  if (editing) return (
+    <WallpaperEditor
+      initial={editing}
+      aspect={props.aspect}
+      tint={themes[props.index][1]}
+      cancel={() => setEditing(undefined)}
+      save={(value) => { props.background(value); setEditing(undefined); close(); }}
+    />
+  );
   return (
     <>
       <Pressable
@@ -403,6 +424,9 @@ export function ChatTools(props: Props) {
         }}
       >
         <Ionicons name="add-circle-outline" size={30} color={colors.tealDeep} />
+      </Pressable>
+      <Pressable accessibilityRole="button" accessibilityLabel="Abrir cámara" className="h-11 w-11 items-center justify-center" onPress={()=>{Keyboard.dismiss();void pick('image');}}>
+        <Ionicons name="camera-outline" size={25} color={colors.tealDeep}/>
       </Pressable>
       <BottomSheet
         visible={!!panel}
@@ -425,7 +449,7 @@ export function ChatTools(props: Props) {
               <Tile icon="camera" label="Cámara" tint="#2F6E6C" run={() => pick('image')} />
               <Tile icon="videocam" label="Video" tint="#C0446A" run={() => pick('video')} />
               <Tile icon="images" label="Galería" tint="#7451A2" run={() => pick('both')} />
-              <Tile icon="mic" label="Nota de voz" tint="#D0702F" run={() => setPanel('voice')} />
+              <Tile icon="mic" label="Nota de voz" tint="#D0702F" run={() => {setQuick(false);setPanel('voice');}} />
             </View>
             <View className="my-2 h-px bg-line dark:bg-line-dark" />
             <View className="-mx-1 flex-row flex-wrap">
@@ -619,7 +643,7 @@ export function ChatTools(props: Props) {
             <View className="flex-row items-center">
               {props.wallpaper ? (
                 <Image
-                  source={{ uri: props.wallpaper }}
+                  source={{ uri: props.wallpaper.uri }}
                   style={{
                     width: 54,
                     height: 72,
@@ -655,7 +679,7 @@ export function ChatTools(props: Props) {
                       });
                       void deleteAsync(photo.uri, { idempotent: true }).catch(() => {});
                       if (!photo.base64 || photo.base64.length > 800000) throw Error();
-                      props.background('data:image/jpeg;base64,' + photo.base64);
+                      setEditing({...wallpaper('data:image/jpeg;base64,'+photo.base64),zoom:1.15});
                     } catch {
                       Alert.alert('Prueba con otra foto para el fondo.');
                     }
@@ -673,6 +697,7 @@ export function ChatTools(props: Props) {
                 ) : null}
               </View>
             </View>
+            {props.wallpaper&&<Button title="Ajustar posición y opacidad" size="sm" icon="options-outline" className="mt-2" onPress={()=>setEditing(props.wallpaper)}/>}
             <Label>Apodo de tu pareja</Label>
             <TextInput
               style={field}
@@ -772,7 +797,7 @@ export function ChatTools(props: Props) {
           </>
         )}
         {panel === 'voice' && (
-          <Recorder
+          <Recorder quick={quick}
             cancel={close}
             ready={(a) => {
               setFiles([a]);
@@ -878,7 +903,7 @@ export function ChatTools(props: Props) {
   );
 }
 
-function Recorder({ ready, cancel }: { ready: (a: Asset) => void; cancel: () => void }) {
+function Recorder({ ready, cancel, quick }: { quick:boolean; ready: (a: Asset) => void; cancel: () => void }) {
   const recorder = useAudioRecorder({ ...RecordingPresets.HIGH_QUALITY, isMeteringEnabled: true }, (status) => {
     if (status.isFinished && status.url && !busy.current && live.current && !status.hasError)
       ready({ uri: status.url, type: 'voice', duration: 300 });
@@ -889,6 +914,10 @@ function Recorder({ ready, cancel }: { ready: (a: Asset) => void; cancel: () => 
     if (state.isRecording && state.metering != null)
       setWave((prev) => [...prev.slice(-29), Math.max(3, Math.min(40, 40 + (state.metering ?? -40) * 0.65))]);
   }, [state.isRecording, state.durationMillis, state.metering]);
+  const autoStarted=useRef(false);
+  useEffect(()=>{
+    if(quick&&!autoStarted.current){autoStarted.current=true;void change();}
+  },[quick]);
   const drag = useRef({ x: 0, y: 0 });
   const hold = useRef(false);
   const finishPending = useRef(false);
@@ -929,7 +958,10 @@ function Recorder({ ready, cancel }: { ready: (a: Asset) => void; cancel: () => 
             playsInSilentMode: true,
           });
           await recorder.prepareToRecordAsync();
-          if (!live.current) return;
+          if (!live.current || AppState.currentState !== 'active') {
+            await recorder.stop().catch(() => undefined);
+            return;
+          }
           setStarted(true);
         }
         recorder.record({

@@ -2,6 +2,7 @@
  * Acceso a Supabase para el chat. La seguridad real está en RLS y en las
  * funciones de supabase/migrations/20261220_001_chat.sql: aquí solo se llama.
  */
+import {validSpark,type Spark} from './chispa';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import type {
   ChatMessage,
@@ -343,6 +344,7 @@ export function subscribeChat(coupleId: string, h: ChatRealtimeHandlers): Unsubs
 }
 
 export interface ChatRoom {
+  spark: (value:Spark|null)=>Promise<boolean>;
   setTyping: (typing: boolean) => void;
   leave: () => void;
 }
@@ -356,6 +358,8 @@ export function joinChatRoom(
   uid: string,
   onPartnerTyping: (typing: boolean) => void,
   onPartnerHere: (here: boolean) => void,
+  partnerId:string | undefined,
+  onSpark:(peer:Spark|null)=>void,
 ): ChatRoom {
   let channel: RealtimeChannel | null = supabase.channel(`chat:${coupleId}`, {
     config: { private: true, broadcast: { self: false }, presence: { key: uid } },
@@ -367,18 +371,27 @@ export function joinChatRoom(
       if (p?.uid && p.uid !== uid) onPartnerTyping(!!p.typing);
     })
     .on('presence', { event: 'sync' }, () => {
-      const state = channel?.presenceState() ?? {};
-      onPartnerHere(Object.keys(state).some((k) => k !== uid));
+      const state = channel?.presenceState<{spark?:unknown}>() ?? {};
+      const peers=partnerId?state[partnerId]??[]:[];
+      onPartnerHere(peers.length>0);
+      onSpark(peers.map(p=>p.spark).find(validSpark)??null);
     })
     .subscribe(async (status) => {
       if (status === 'SUBSCRIBED') {
         joined = true;
         await channel?.track({ at: Date.now() }).catch(() => undefined);
-      } else if (status !== 'CLOSED') {
+      } else {
         joined = false;
+        onPartnerHere(false);
+        onSpark(null);
       }
     });
   return {
+    spark: async (value) => {
+      if(!joined||!channel)return false;
+      try{return (await channel.track({at:Date.now(),spark:value}))==='ok';}
+      catch{return false;}
+    },
     setTyping: (typing) => {
       if (!channel || !joined) return;
       void channel.send({ type: 'broadcast', event: 'typing', payload: { uid, typing } }).catch(() => undefined);

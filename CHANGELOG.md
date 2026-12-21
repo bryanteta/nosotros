@@ -1,5 +1,12 @@
 # Changelog
 
+## Cambios del chat · pendientes de distribución
+
+- Ajustar fondo desde Personalizar. Arrastra la foto, modifica el zoom y ajusta la opacidad. Los fondos anteriores se conservan.
+- Acceso directo a la cámara y a la grabación de voz con previsualización.
+- Chispa en el icono de llama. Ambos pueden elegir intensidad desde el mismo teléfono o por el canal privado del chat. No escribe tarjetas en el historial ni envía notificaciones.
+- Sin nuevas dependencias nativas ni migraciones SQL. Ambos teléfonos necesitan esta actualización para jugar a distancia.
+
 ## 1.4.0 · 2026-12-21 (versionCode 4)
 
 - Adjuntos de una apertura, temporizador para nuevos mensajes y limpieza programada.
