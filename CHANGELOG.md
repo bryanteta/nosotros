@@ -1,10 +1,19 @@
 # Changelog
 
-## 1.4.0 · Pendiente de despliegue
+## 1.4.0 · 2026-12-21 (versionCode 4)
 
 - Adjuntos de una apertura, temporizador para nuevos mensajes y limpieza programada.
 - Miniaturas, grabación con gestos, personalización local, filtro multimedia, mensajes fijados y reintentos por bloques.
 - Se necesita un nuevo binario. Consulta [Chat y privacidad](CHAT-MULTIMEDIA.md).
+
+### Despliegue
+- En producción: migraciones `002_multimedia` y `003_ephemeral`, `activate-cleanup.sql` y la función `chat-private`. La función se publicó sin la verificación JWT del gateway, porque valida la sesión ella misma. Antes se hizo una copia en el esquema privado `backup_20261221`.
+- Trabajos `nosotros-chat` y `nosotros-expire` (cada minuto) y `nosotros-purge` (cada 5 minutos) activos.
+
+### Corregido
+- La limpieza de `chat-private` ahora entrecomilla las rutas en el filtro `in.(...)` de PostgREST. Sin comillas, la cola `chat_purge` podía no vaciarse.
+- Se añadió la dependencia `expo-asset`, que pedía `expo-doctor`.
+- `android.versionCode` explícito (4), para que el APK se instale como actualización.
 
 ## [Sin publicar] — 2026-12-20
 

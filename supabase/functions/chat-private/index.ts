@@ -22,7 +22,7 @@ async function cleanup() {
     });
     if (!result.ok) return deny(503);
     const confirmed = await fetch(
-      endpoint + '?bucket=eq.' + bucket + '&path=in.(' + prefixes.map(encodeURIComponent).join(',') + ')',
+      endpoint + '?bucket=eq.' + bucket + '&path=in.(' + prefixes.map((p) => encodeURIComponent('"' + p + '"')).join(',') + ')',
       {
         method: 'DELETE',
         headers: admin,

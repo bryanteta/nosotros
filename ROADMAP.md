@@ -17,7 +17,7 @@ Incluye:
 ## Fase 3 — Chat avanzado
 - 🟡 Respuestas, reacciones, edición, eliminación, favoritos, búsqueda de texto, "escribiendo…" y presencia.
 - 🟡 Sin conexión: cola de salida y caché de los últimos 80 mensajes en AsyncStorage.
-- 🟡 Fotos, video, audios, miniaturas, temporizador, apertura única, temas, fondo, mensajes fijados y programación. Consulta la [guía de validación](CHAT-MULTIMEDIA.md).
+- 🟡 Fotos, video, audios, miniaturas, temporizador, apertura única, temas, fondo, mensajes fijados y programación. El servidor está desplegado y verificado con SQL en producción (2026-12-21); falta la prueba entre dos teléfonos. Consulta la [guía de validación](CHAT-MULTIMEDIA.md).
 - 🟡 Filtro de multimedia en búsqueda.
 - ⏳ Filtro por fecha y tipo individual.
 - ⏳ **Pantallas dedicadas:** medios compartidos y enlaces.

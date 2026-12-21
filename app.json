@@ -21,6 +21,7 @@
     },
     "android": {
       "package": "com.nosotros.app",
+      "versionCode": 4,
       "permissions": [
         "CAMERA",
         "VIBRATE",
@@ -37,7 +38,12 @@
       "googleServicesFile": "./google-services.json"
     },
     "plugins": [
-      ["expo-audio", {"microphonePermission":"Graba notas de voz para tu pareja y audio en videos."}],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Graba notas de voz para tu pareja y audio en videos."
+        }
+      ],
       "expo-video",
       [
         "expo-camera",
@@ -83,7 +89,8 @@
           "faceIDPermission": "Nosotros usa Face ID para proteger tus momentos con el bloqueo de la app."
         }
       ],
-      "expo-secure-store"
+      "expo-secure-store",
+      "expo-asset"
     ],
     "extra": {
       "eas": {
