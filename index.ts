@@ -1,3 +1,5 @@
+// Antes que nada: añade TextDecoder('latin1'), que Hermes no trae y usa fast-png (stickers)
+import './src/polyfills/textDecoder';
 import { registerRootComponent } from 'expo';
 import App from './App';
 
