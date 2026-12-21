@@ -44,6 +44,8 @@ type Props = {
   uid: string;
   couple: string;
   text: string;
+  wallpaper?: string;
+  background: (uri?: string) => void;
   customize: (index: number, size: number, name: string) => void;
   name: string;
   index: number;
@@ -74,6 +76,8 @@ export function ChatTools(props: Props) {
   }, [locked, panel]);
   const [files, setFiles] = useState<Asset[]>([]);
   const [caption, setCaption] = useState('');
+  const [once, setOnce] = useState(false);
+  const [hours, setHours] = useState<number | null>(null);
   const [hd, setHd] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
   const abort = useRef<AbortController | null>(null);
@@ -103,6 +107,7 @@ export function ChatTools(props: Props) {
     setPanel('');
     setFiles([]);
     setCaption('');
+    setOnce(false);
   };
   useEffect(() => () => abort.current?.abort(), []);
   async function pick(mode: 'image' | 'video' | 'both') {
@@ -166,10 +171,13 @@ export function ChatTools(props: Props) {
             controller.signal,
             setProgress,
             asset.duration,
+            once,
           );
           if (controller.signal.aborted) return;
           props.send(
-            caption.trim() || { image: '📷 Foto', video: '🎥 Video', voice: '🎙 Nota de voz' }[asset.type],
+            once
+              ? '① ' + { image: 'Foto', voice: 'Audio', video: 'Video' }[asset.type]
+              : caption.trim() || { image: '📷 Foto', video: '🎥 Video', voice: '🎙 Nota de voz' }[asset.type],
             attached,
           );
           setFiles((prev) => prev.slice(1));
@@ -235,18 +243,55 @@ export function ChatTools(props: Props) {
             preview: 'Antes de enviar',
             schedule: 'Programar mensaje',
             voice: 'Nota de voz',
+            timer: 'Mensajes temporales',
             style: 'Mi chat',
             love: 'Un detalle',
           }[panel]
         }
         onClose={close}
       >
+        {panel === 'timer' && (
+          <>
+            <Txt>
+              Los nuevos mensajes desaparecerán para ambos desde el momento del envío. Los anteriores conservan su
+              duración.
+            </Txt>
+            {[0, 1, 24, 168, 720].map((h, i) => (
+              <Action
+                key={h}
+                title={(hours === h ? '✓ ' : '') + ['Desactivados', '1 hora', '24 horas', '7 días', '30 días'][i]}
+                run={async () => {
+                  if (h === hours || working) return;
+                  setWorking(true);
+                  const { error } = await supabase.rpc('chat_set_timer', { cid: props.couple, hours_value: h });
+                  setWorking(false);
+                  if (error) return Alert.alert('No se pudo cambiar el temporizador.');
+                  setHours(h);
+                  setPanel('');
+                }}
+              />
+            ))}
+          </>
+        )}
         {panel === 'options' && (
           <View className="flex-row flex-wrap">
             <Action title="📷 Cámara" run={() => pick('image')} />
             <Action title="🎥 Video" run={() => pick('video')} />
             <Action title="🖼 Galería" run={() => pick('both')} />
             <Action title="🎙 Nota de voz" run={() => setPanel('voice')} />
+            <Action
+              title="⏳ Mensajes temporales"
+              run={async () => {
+                const { data, error } = await supabase
+                  .from('chat_timer')
+                  .select('hours')
+                  .eq('couple_id', props.couple)
+                  .maybeSingle();
+                if (error) return Alert.alert('No se pudo consultar el temporizador.');
+                setHours(data?.hours ?? 0);
+                setPanel('timer');
+              }}
+            />
             <Action title="💌 Un detalle" run={() => setPanel('love')} />
             <Action
               title="🕒 Programar"
@@ -278,6 +323,26 @@ export function ChatTools(props: Props) {
           ))}
         {panel === 'style' && (
           <>
+            <Action
+              title="Elegir fondo de la galería"
+              run={async () => {
+                try {
+                  const result = await Picker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 1 });
+                  if (result.canceled) return;
+                  const photo = await manipulateAsync(result.assets[0].uri, [{ resize: { width: 720 } }], {
+                    format: SaveFormat.JPEG,
+                    compress: 0.6,
+                    base64: true,
+                  });
+                  void deleteAsync(photo.uri, { idempotent: true }).catch(() => {});
+                  if (!photo.base64 || photo.base64.length > 800000) throw Error();
+                  props.background('data:image/jpeg;base64,' + photo.base64);
+                } catch {
+                  Alert.alert('Prueba con otra foto para el fondo.');
+                }
+              }}
+            />
+            {props.wallpaper && <Action title="Quitar fondo" run={() => props.background()} />}
             <Txt>Apodo en este teléfono</Txt>
             <TextInput
               style={field}
@@ -349,6 +414,7 @@ export function ChatTools(props: Props) {
         )}
         {panel === 'voice' && (
           <Recorder
+            cancel={close}
             ready={(a) => {
               setFiles([a]);
               setPanel('preview');
@@ -383,15 +449,28 @@ export function ChatTools(props: Props) {
                 run={() => setHd(!hd)}
               />
             )}
-            <TextInput
-              style={field}
-              value={caption}
-              editable={progress === null}
-              onChangeText={setCaption}
-              maxLength={2000}
-              placeholder="Descripción opcional"
-              placeholderTextColor={colors.muted}
+            <Action
+              title={once ? '① Una sola apertura · Cambiar a normal' : '① Activar una sola apertura'}
+              run={() => {
+                if (progress === null) setOnce(!once);
+              }}
             />
+            {once ? (
+              <Txt>
+                Tu pareja solo podrá abrir cada archivo una vez. Caduca en un máximo de 7 días. Otra cámara aún
+                puede copiarlo.
+              </Txt>
+            ) : (
+              <TextInput
+                style={field}
+                value={caption}
+                editable={progress === null}
+                onChangeText={setCaption}
+                maxLength={2000}
+                placeholder="Descripción opcional"
+                placeholderTextColor={colors.muted}
+              />
+            )}
             <Action
               title={progress === null ? 'Enviar (' + files.length + ')' : 'Subiendo ' + progress + ' %'}
               run={submit}
@@ -404,12 +483,20 @@ export function ChatTools(props: Props) {
   );
 }
 
-function Recorder({ ready }: { ready: (a: Asset) => void }) {
-  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY, (status) => {
+function Recorder({ ready, cancel }: { ready: (a: Asset) => void; cancel: () => void }) {
+  const recorder = useAudioRecorder({ ...RecordingPresets.HIGH_QUALITY, isMeteringEnabled: true }, (status) => {
     if (status.isFinished && status.url && !busy.current && live.current && !status.hasError)
       ready({ uri: status.url, type: 'voice', duration: 300 });
   });
   const state = useAudioRecorderState(recorder, 200);
+  const [wave, setWave] = useState<number[]>([]);
+  useEffect(() => {
+    if (state.isRecording && state.metering != null)
+      setWave((prev) => [...prev.slice(-29), Math.max(3, Math.min(40, 40 + (state.metering ?? -40) * 0.65))]);
+  }, [state.isRecording, state.durationMillis, state.metering]);
+  const drag = useRef({ x: 0, y: 0 });
+  const hold = useRef(false);
+  const finishPending = useRef(false);
   const [started, setStarted] = useState(false);
   const busy = useRef(false);
   const live = useRef(true);
@@ -425,7 +512,10 @@ function Recorder({ ready }: { ready: (a: Asset) => void }) {
     };
   }, [recorder]);
   async function change(finish = false) {
-    if (busy.current) return;
+    if (busy.current) {
+      if (finish) finishPending.current = true;
+      return;
+    }
     busy.current = true;
     try {
       if (finish) {
@@ -445,15 +535,50 @@ function Recorder({ ready }: { ready: (a: Asset) => void }) {
           setStarted(true);
         }
         recorder.record({ forDuration: Math.max(1, 300 - state.durationMillis / 1000) });
+        if (finishPending.current) {
+          finishPending.current = false;
+          await recorder.stop();
+          if (recorder.uri && live.current) ready({ type: 'voice', uri: recorder.uri });
+        }
       }
     } catch {
       Alert.alert('No se pudo grabar. Vuelve a intentarlo.');
     } finally {
       busy.current = false;
+      finishPending.current = false;
     }
   }
   return (
     <>
+      <View className="flex-row items-center h-12">
+        {wave.map((h, i) => (
+          <View
+            key={i}
+            style={{ width: 5, borderRadius: 3, marginRight: 3, height: h, backgroundColor: '#4F9A98' }}
+          />
+        ))}
+      </View>
+      {(!started || hold.current) && (
+        <Pressable
+          accessibilityLabel="Mantener pulsado para grabar"
+          className="p-4 rounded-xl bg-teal-soft"
+          onPressIn={(e) => {
+            drag.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY };
+          }}
+          onLongPress={() => {
+            hold.current = true;
+            void change();
+          }}
+          onTouchEnd={(e) => {
+            if (!hold.current) return;
+            hold.current = false;
+            if (drag.current.x - e.nativeEvent.pageX > 60) cancel();
+            else if (drag.current.y - e.nativeEvent.pageY < 55) void change(true);
+          }}
+        >
+          <Txt style={{ color: '#215D5B' }}>Mantén pulsado · ← cancelar · ↑ continuar sin pulsar</Txt>
+        </Pressable>
+      )}
       <Txt>{clock(state.durationMillis / 1000)} / 5:00</Txt>
       <Action title={state.isRecording ? 'Pausar' : started ? 'Continuar' : 'Grabar'} run={() => change()} />
       {started && <Action title="Terminar y escuchar" run={() => change(true)} />}

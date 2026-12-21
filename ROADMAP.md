@@ -17,11 +17,9 @@ Incluye:
 ## Fase 3 — Chat avanzado
 - 🟡 Respuestas, reacciones, edición, eliminación, favoritos, búsqueda de texto, "escribiendo…" y presencia.
 - 🟡 Sin conexión: cola de salida y caché de los últimos 80 mensajes en AsyncStorage.
-- ⏳ **Fotos en el chat:**
-  - Storage privado con URLs firmadas, compresión, quitar ubicación, progreso, reintento y pantalla completa.
-  - Guardar en la galería y "Compartir en Recuerdos".
-- ⏳ **Notas de voz:** con expo-audio. Requiere un APK nuevo por el permiso de micrófono.
-- ⏳ **Búsqueda por fecha, fotos y audios.**
+- 🟡 Fotos, video, audios, miniaturas, temporizador, apertura única, temas, fondo, mensajes fijados y programación. Consulta la [guía de validación](CHAT-MULTIMEDIA.md).
+- 🟡 Filtro de multimedia en búsqueda.
+- ⏳ Filtro por fecha y tipo individual.
 - ⏳ **Pantallas dedicadas:** medios compartidos y enlaces.
 - ⏳ **Selector de emojis** propio (hoy se usa el teclado del sistema).
 - ⏳ **SQLite (expo-sqlite)** en lugar de AsyncStorage para un historial offline grande.

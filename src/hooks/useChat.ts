@@ -263,6 +263,15 @@ export function useChat(params: { coupleId: string; uid: string; partnerId: stri
     };
   }, [focused]);
 
+  useEffect(()=>{
+    const deadline=serverMessages.reduce((soon,m)=>Math.min(soon,m.expiresAt??Infinity),Infinity);
+    if(!Number.isFinite(deadline))return;
+    const prune=()=>setServerMessages(prev=>prev.filter(m=>!m.expiresAt||m.expiresAt>Date.now()));
+    const timer=setTimeout(prune,Math.min(2147483647,Math.max(0,deadline-Date.now())));
+    const sub=AppState.addEventListener('change',state=>{if(state==='active')prune();});
+    return ()=>{clearTimeout(timer);sub.remove();};
+  },[serverMessages]);
+
   // ─── Lista visible ────────────────────────────────────────────────────────
   const messages = useMemo(() => {
     const local = outbox.map((o) => outboxToMessage(o, sendingIds.has(o.clientId)));

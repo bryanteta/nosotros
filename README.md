@@ -4,7 +4,7 @@ App privada para parejas (Android e iOS): chat privado, estado de ánimo en tiem
 
 **Stack:** Expo SDK 54 · React Native 0.81 · TypeScript estricto · React Navigation 7 · NativeWind 4 · Reanimated 4 · **Supabase** (Auth con Google, Postgres con RLS, Realtime) · Firebase (solo importación antigua y copia diaria) · Cloudinary (fotos de la galería) · Expo Notifications · módulo nativo propio `modules/nosotros-alarm` (Android).
 
-Todo funciona con planes gratuitos, sin tarjeta.
+Para instalar **1.4.0** sigue la [guía de chat y privacidad](CHAT-MULTIMEDIA.md). Comprueba las cuotas del plan de Storage y de las funciones antes de activar videos.
 
 ## Estructura
 
@@ -36,9 +36,9 @@ src/
 ### Supabase
 1. En el **SQL Editor** del proyecto ejecuta, en orden:
    1. `supabase/schema.sql`
-   2. `supabase/migrations/20261220_001_chat.sql`
+   2. Las migraciones y la función indicadas en [Chat y privacidad](CHAT-MULTIMEDIA.md), en orden.
 
-   Ambos son idempotentes: se pueden volver a ejecutar sin perder datos.
+   Activa la limpieza después de desplegar la función.
 2. **Authentication → Providers → Google:** activado con el Web Client ID y el Android Client ID ("Skip nonce checks" activado).
 3. **Realtime → Settings:** deja permitido el acceso a canales privados (lo usa "escribiendo…").
 4. La app solo usa la clave **publishable** (`src/config/supabase.ts`). Nunca pongas la `service_role` en la app.
@@ -115,7 +115,7 @@ También en Ajustes → **Privacidad y seguridad**. Todo menos las notificacione
   - Al activar el bloqueo, si la persona nunca eligió, se pone "Tienes una nueva notificación".
 - **Teclado, ventanas y transiciones**: al bloquear o salir de la app se cierra el teclado; el bloqueo se abre sin animación y encima de cualquier ventana emergente; la alerta de "Estoy afuera" espera al desbloqueo. Los diálogos nativos del sistema (`Alert`) no se pueden cerrar desde la app.
 - **Notificación con la app bloqueada**: primero se pide la huella o el código y después se abre su pantalla.
-- Requiere el **APK 1.2.0** (módulos nativos nuevos). Las actualizaciones por aire de ahora en adelante solo llegan a ese APK.
+- Para todas las funciones actuales se requiere el **APK 1.4.0**.
 
 ## Documentos
 - [CHANGELOG.md](CHANGELOG.md): qué cambió.

@@ -9,6 +9,7 @@ import {
   Alert,
   Dimensions,
   FlatList,
+  Image,
   Keyboard,
   KeyboardAvoidingView,
   type NativeScrollEvent,
@@ -69,7 +70,7 @@ export default function ChatScreen() {
   const { userDoc } = useAuth();
   const { couple, partner } = useCouple();
   if (!userDoc || !couple) return null;
-  return <ChatView navigation={navigation} uid={userDoc.uid} coupleId={couple.coupleId} partner={partner} />;
+  return <ChatView key={userDoc.uid+couple.coupleId} navigation={navigation} uid={userDoc.uid} coupleId={couple.coupleId} partner={partner} />;
 }
 
 function ChatView({
@@ -90,6 +91,14 @@ function ChatView({
   const focused = useIsFocused() && !locked;
   useCaptureGuard('chat');
   const prefKey = 'nosotros.chat.style.' + uid + '.' + coupleId;
+  const [pin,setPin]=useState('');
+  const [wallpaper,setWallpaper]=useState<string|undefined>();
+  useEffect(()=>{
+    AsyncStorage.multiGet([prefKey+'.pin',prefKey+'.wall']).then(([[,id],[,uri]])=>{
+      if(id)setPin(id);
+      if(uri)setWallpaper(uri);
+    }).catch(()=>{});
+  },[prefKey]);
   const [style, setStyle] = useState({index:0,size:16,name:''});
   useEffect(() => {
     let alive = true;
@@ -121,6 +130,12 @@ function ChatView({
     return () => clearTimeout(t);
   }, [text, uid, coupleId, composer]);
 
+  useEffect(()=>{
+    if(composer?.message.expiresAt && !chat.byId.has(composer.message.id)){
+      if(composer.kind==='edit')setText('');
+      setComposer(null);
+    }
+  },[chat.byId,composer]);
   // ─── Escribiendo / en el chat ─────────────────────────────────────────────
   const [partnerTyping, setPartnerTyping] = useState(false);
   const [partnerHere, setPartnerHere] = useState(false);
@@ -293,6 +308,7 @@ function ChatView({
     scrollToBottom();
   };
 
+  useEffect(()=>{if(selected?.expiresAt&&!chat.byId.has(selected.id))setSelected(null);},[selected,chat.byId]);
   const actionsFor = (m: ChatMessage): MessageAction[] => {
     const close = () => setSelected(null);
     const mine = m.senderId === uid;
@@ -314,8 +330,12 @@ function ChatView({
           void Clipboard.setStringAsync(m.body ?? '').then(() => tapLight());
         },
       });
+      if(!m.expiresAt)out.push({key:'pin',label:pin===m.id?'Desfijar':'Fijar en este teléfono',icon:'pin-outline',run:()=>{
+        close();const next=pin===m.id?'':m.id;setPin(next);
+        AsyncStorage.setItem(prefKey+'.pin',next).catch(()=>Alert.alert('No se pudo guardar.'));
+      }});
       const fav = chat.favorites.has(m.id);
-      out.push({
+      if (!m.media?.once) out.push({
         key: 'fav',
         label: fav ? 'Quitar de favoritos' : 'Favorito',
         icon: fav ? 'star' : 'star-outline',
@@ -494,6 +514,10 @@ function ChatView({
         keyboardVerticalOffset={0}
       >
         <View style={{ flex: 1, backgroundColor: themes[style.index][1] + '13' }}>
+          {wallpaper&&<Image source={{uri:wallpaper}} style={{position:'absolute',width:'100%',height:'100%',opacity:0.3}}/>}
+          {!!pin&&!chat.hidden.has(pin)&&!chat.byId.get(pin)?.deletedAt&&<Pressable className="px-4 py-2 bg-card dark:bg-card-dark" onPress={()=>void jumpTo(pin)} onLongPress={()=>{setPin('');void AsyncStorage.removeItem(prefKey+'.pin');}}>
+            <Txt numberOfLines={1}>📌 {chat.byId.get(pin)?.body||'Ir al mensaje fijado'}</Txt>
+          </Pressable>}
           {chat.loadingInitial ? (
             <View className="flex-1 items-center justify-center">
               <ActivityIndicator color={colors.teal} />
@@ -573,6 +597,9 @@ function ChatView({
         <MessageInput
           extras={composer?.kind !== 'edit' ? <ChatTools
             uid={uid} couple={coupleId} text={composer ? '' : text} {...style}
+            wallpaper={wallpaper} background={uri=>{
+              setWallpaper(uri);(uri?AsyncStorage.setItem(prefKey+'.wall',uri):AsyncStorage.removeItem(prefKey+'.wall')).catch(()=>Alert.alert('No se pudo guardar el fondo.'));
+            }}
             customize={(index,size,name) => {
               const next={index,size,name:name.trim()};
               setStyle(next);

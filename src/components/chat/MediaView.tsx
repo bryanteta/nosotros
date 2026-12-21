@@ -7,6 +7,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppLock } from '../../context/AppLockContext';
 import { bucket, type Media } from '../../services/chatMedia';
 import { supabase } from '../../services/supabase';
+import * as FS from 'expo-file-system/legacy';
+import { useAuth } from '../../context/AuthContext';
+import { useCouple } from '../../context/CoupleContext';
+import { uploadInstantPhoto } from '../../services/db';
 import { saveToGallery } from '../../services/saveImage';
 import { useTheme } from '../../context/ThemeContext';
 import { Txt } from '../ui';
@@ -72,7 +76,32 @@ export function Movie({ uri }: { uri: string }) {
   );
 }
 
-export function Attachment({ media }: { media: Media }) {
+export function Attachment({ media, temporary }: { media: Media; temporary: boolean }) {
+  const { userDoc } = useAuth();
+  const { couple, partner } = useCouple();
+  const [saving, setSaving] = useState(false);
+  async function remember() {
+    if (!couple || !userDoc || !FS.cacheDirectory || saving || temporary) return;
+    setSaving(true);
+    const localUri = FS.cacheDirectory + 'memory-' + Date.now() + '.jpg';
+    try {
+      const result = await FS.downloadAsync(full, localUri);
+      if (result.status !== 200) throw Error();
+      await uploadInstantPhoto({
+        sender: userDoc,
+        partner,
+        coupleId: couple.coupleId,
+        localUri,
+        caption: 'Del chat',
+      });
+      Alert.alert('Guardado en Fotos');
+    } catch {
+      Alert.alert('No se pudo guardar en Fotos.');
+    } finally {
+      setSaving(false);
+      void FS.deleteAsync(localUri, { idempotent: true }).catch(() => {});
+    }
+  }
   const { locked } = useAppLock();
   const { top } = useSafeAreaInsets();
   const [preview, setPreview] = useState('');
@@ -80,7 +109,7 @@ export function Attachment({ media }: { media: Media }) {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   async function signed() {
-    const result = await supabase.storage.from(bucket).createSignedUrl(media.path, 600);
+    const result = await supabase.storage.from(bucket).createSignedUrl(media.path, temporary ? 60 : 600);
     if (!result.data) throw Error();
     return result.data.signedUrl;
   }
@@ -114,6 +143,12 @@ export function Attachment({ media }: { media: Media }) {
   return (
     <>
       <Pressable accessibilityLabel="Abrir adjunto" disabled={busy} onPress={show} style={{ marginVertical: 5 }}>
+        {media.type === 'video' && media.cover && (
+          <Image
+            source={{ uri: 'data:image/jpeg;base64,' + media.cover }}
+            style={{ width: 190, height: 125, borderRadius: 12 }}
+          />
+        )}
         {preview ? (
           <Image
             source={{ uri: preview }}
@@ -137,7 +172,21 @@ export function Attachment({ media }: { media: Media }) {
             <Pressable onPress={() => setFull('')}>
               <Text style={{ color: 'white', padding: 16 }}>✕ Cerrar</Text>
             </Pressable>
-            {media.type === 'image' && (
+            {media.type === 'image' && !temporary && (
+              <Pressable
+                disabled={saving}
+                onPress={() =>
+                  Alert.alert(
+                    'Compartir en Fotos',
+                    'Se creará una copia para ambos en Cloudinary, independiente del chat.',
+                    [{ text: 'Cancelar' }, { text: 'Compartir', onPress: remember }],
+                  )
+                }
+              >
+                <Text style={{ color: 'white', padding: 14 }}>{saving ? 'Guardando…' : 'Compartir en Fotos'}</Text>
+              </Pressable>
+            )}
+            {media.type === 'image' && !temporary && (
               <Pressable
                 onPress={() =>
                   saveToGallery(full)

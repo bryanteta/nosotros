@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.0 · Pendiente de despliegue
+
+- Adjuntos de una apertura, temporizador para nuevos mensajes y limpieza programada.
+- Miniaturas, grabación con gestos, personalización local, filtro multimedia, mensajes fijados y reintentos por bloques.
+- Se necesita un nuevo binario. Consulta [Chat y privacidad](CHAT-MULTIMEDIA.md).
+
 ## [Sin publicar] — 2026-12-20
 
 ### Añadido

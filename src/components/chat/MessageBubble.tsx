@@ -35,6 +35,8 @@ interface Props {
   onPressReactions: (m: ChatMessage) => void;
 }
 
+import Motion, { ZoomIn } from 'react-native-reanimated';
+import { Once } from './Once';
 import { Attachment } from './MediaView';
 import { StyleContext, gestures } from './ChatTools';
 
@@ -169,9 +171,9 @@ function MessageBubbleBase(props: Props) {
             </Pressable>
           ) : null}
 
-          {!deleted && m.media && m.status === 'sent' && <Attachment media={m.media}/>}
+          {!deleted && m.media && m.status === 'sent' && (m.media.once?<Once message={m} mine={mine}/>:<Attachment media={m.media} temporary={!!m.expiresAt}/>)}
           {!deleted && m.type==='text' && gestures.includes(m.body || '') &&
-            <Text style={{fontSize:40,textAlign:'center'}}>{m.body?.split(' ')[0]}</Text>}
+            <Motion.Text entering={ZoomIn.springify()} style={{fontSize:40,textAlign:'center'}}>{m.body?.split(' ')[0]}</Motion.Text>}
           {deleted ? (
             <View className="flex-row items-center">
               <Ionicons name="ban-outline" size={14} color={colors.muted} />
@@ -197,6 +199,7 @@ function MessageBubbleBase(props: Props) {
           )}
 
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', marginTop: 2 }}>
+            {!!m.expiresAt && <Ionicons name="time-outline" size={13} color={metaColor} style={{marginRight:4}}/>}
             {favorite ? <Ionicons name="star" size={11} color={metaColor} style={{ marginRight: 4 }} /> : null}
             {m.editedAt && !deleted ? <Text style={{ color: metaColor, fontSize: 11, marginRight: 4 }}>Editado</Text> : null}
             <Text style={{ color: deleted ? colors.muted : metaColor, fontSize: 11 }}>{time}</Text>

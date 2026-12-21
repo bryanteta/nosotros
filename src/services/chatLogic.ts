@@ -71,7 +71,7 @@ export function mergeMessages(current: ChatMessage[], incoming: ChatMessage[]): 
 }
 
 function version(m: ChatMessage): number {
-  return Math.max(m.createdAt, m.editedAt ?? 0, m.deletedAt ?? 0);
+  return Math.max(m.createdAt, m.openedAt ?? 0, m.editedAt ?? 0, m.deletedAt ?? 0);
 }
 
 /** Estado que se muestra en un mensaje propio. Entregado/leído solo con confirmación real de la pareja. */

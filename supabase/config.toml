@@ -1,0 +1,3 @@
+# La función valida el JWT del usuario contra Auth o el secreto del trabajo de Cron.
+[functions.chat-private]
+verify_jwt = false

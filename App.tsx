@@ -17,6 +17,8 @@ import { OutsideAlert } from "./src/components/OutsideAlert";
 import { configureNotifications } from "./src/services/notifications";
 import { ErrorBoundary } from "./src/components/ErrorBoundary";
 
+import { clearInterruptedViews } from './src/components/chat/Once';
+void clearInterruptedViews().catch(()=>{});
 configureNotifications();
 
 export default function App() {

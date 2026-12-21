@@ -32,6 +32,8 @@ export interface ChatMessage {
   body: string | null;
   replyToId: string | null;
   createdAt: number;
+  openedAt?: number | null;
+  expiresAt?: number | null;
   editedAt: number | null;
   deletedAt: number | null;
   status: ChatLocalStatus;

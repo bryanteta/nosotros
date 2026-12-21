@@ -41,16 +41,18 @@ export const toMessage = (r: Row): ChatMessage => ({
   coupleId: r.couple_id,
   senderId: r.sender_id,
   type: r.message_type,
-  media: r.media_path ? { type: r.message_type, path: r.media_path, duration: r.media_meta?.duration } : undefined,
+  media: r.media_path ? { type: r.message_type, path: r.media_path, once: r.once_only, cover:r.once_only?undefined:r.media_meta?.cover, duration: r.media_meta?.duration } : undefined,
   body: r.body,
   replyToId: r.reply_to_id,
   createdAt: MS(r.created_at) ?? 0,
+  expiresAt: MS(r.expires_at),
+  openedAt: MS(r.opened_at),
   editedAt: MS(r.edited_at),
   deletedAt: MS(r.deleted_at),
   status: 'sent',
 });
 
-const MESSAGE_COLUMNS = 'id, client_message_id, couple_id, sender_id, message_type, media_path, media_meta, body, reply_to_id, created_at, edited_at, deleted_at';
+const MESSAGE_COLUMNS = '*' as const;
 
 // ─── Mensajes ───────────────────────────────────────────────────────────────
 
@@ -102,7 +104,7 @@ export async function insertMessage(o: ChatOutboxItem): Promise<ChatMessage> {
       sender_id: o.senderId,
       message_type: o.media?.type ?? 'text',
       media_path: o.media?.path ?? null,
-      media_meta: o.media ? { duration: o.media.duration } : null,
+      media_meta: o.media ? { duration: o.media.duration, once: !!o.media.once, cover:o.media.once?undefined:o.media.cover } : null,
       body: o.body,
       reply_to_id: o.replyToId,
     })
@@ -160,7 +162,7 @@ export async function setFavorite(uid: string, id: string, on: boolean): Promise
 }
 
 /** Busca texto en la conversación (respeta eliminados y ocultos; RLS respeta la pareja). */
-export async function searchMessages(coupleId: string, query: string, ids?: string[]): Promise<ChatMessage[]> {
+export async function searchMessages(coupleId: string, query: string, ids?: string[], mediaOnly = false): Promise<ChatMessage[]> {
   let q = supabase
     .from('chat_messages')
     .select(MESSAGE_COLUMNS)
@@ -168,6 +170,8 @@ export async function searchMessages(coupleId: string, query: string, ids?: stri
     .is('deleted_at', null)
     .order('created_at', { ascending: false })
     .limit(60);
+
+  if(mediaOnly) q=q.neq('message_type','text');
   const text = query.trim().replace(/[%_\\,()]/g, ' ');
   if (text) q = q.ilike('body', `%${text}%`);
   if (ids) {
@@ -176,7 +180,7 @@ export async function searchMessages(coupleId: string, query: string, ids?: stri
   }
   const { data, error } = await q;
   if (error) fail(error, 'buscar');
-  return (data ?? []).map(toMessage);
+  return (data ?? []).filter(row=>!row.once_only).map(toMessage);
 }
 
 // ─── Reacciones ─────────────────────────────────────────────────────────────

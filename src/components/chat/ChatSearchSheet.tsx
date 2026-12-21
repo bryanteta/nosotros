@@ -32,6 +32,7 @@ export function ChatSearchSheet({
   onSelect: (m: ChatMessage) => void;
 }) {
   const { colors } = useTheme();
+  const [mediaOnly,setMediaOnly]=useState(false);
   const [query, setQuery] = useState('');
   const [onlyFavorites, setOnlyFavorites] = useState(false);
   const [results, setResults] = useState<ChatMessage[]>([]);
@@ -39,13 +40,13 @@ export function ChatSearchSheet({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (visible) setOnlyFavorites(initialFavorites);
+    if (visible) { setOnlyFavorites(initialFavorites);setMediaOnly(false); }
   }, [visible, initialFavorites]);
 
   useEffect(() => {
     if (!visible) return;
     const q = query.trim();
-    if (!onlyFavorites && q.length < 2) {
+    if (!mediaOnly && !onlyFavorites && q.length < 2) {
       setResults([]);
       setError(null);
       return;
@@ -53,7 +54,7 @@ export function ChatSearchSheet({
     let cancelled = false;
     setLoading(true);
     const t = setTimeout(() => {
-      searchMessages(coupleId, q, onlyFavorites ? [...favorites] : undefined)
+      searchMessages(coupleId, q, onlyFavorites ? [...favorites] : undefined, mediaOnly)
         .then((r) => {
           if (!cancelled) {
             setResults(r.filter(hiddenFilter));
@@ -67,8 +68,14 @@ export function ChatSearchSheet({
       cancelled = true;
       clearTimeout(t);
     };
-  }, [visible, query, onlyFavorites, coupleId, favorites, hiddenFilter]);
+  }, [mediaOnly, visible, query, onlyFavorites, coupleId, favorites, hiddenFilter]);
 
+  useEffect(()=>{
+    const next=results.reduce((n,m)=>Math.min(n,m.expiresAt??Infinity),Infinity);
+    if(!isFinite(next))return;
+    const t=setTimeout(()=>setResults(prev=>prev.filter(m=>!m.expiresAt||m.expiresAt>Date.now())),Math.min(2147483647, Math.max(0,next-Date.now())));
+    return ()=>clearTimeout(t);
+  },[results]);
   return (
     <BottomSheet visible={visible} onClose={onClose} title="Buscar en el chat">
       <View className="flex-row items-center rounded-full border border-line bg-paper px-4 dark:border-line-dark dark:bg-paper-dark">
@@ -84,6 +91,9 @@ export function ChatSearchSheet({
         />
       </View>
       <View className="mt-3 flex-row">
+        <Pressable onPress={()=>setMediaOnly(v=>!v)} className="mr-2 rounded-full px-3 py-1.5" style={{backgroundColor:mediaOnly?colors.tealSoft:colors.paper}}>
+          <Txt>{mediaOnly?'✓ ':''}Multimedia</Txt>
+        </Pressable>
         <Pressable
           onPress={() => setOnlyFavorites((v) => !v)}
           accessibilityRole="checkbox"
@@ -105,7 +115,7 @@ export function ChatSearchSheet({
               ? favorites.size
                 ? 'Ningún favorito coincide.'
                 : 'Aún no tienes mensajes favoritos. Mantén presionado un mensaje y toca "Favorito".'
-              : query.trim().length < 2
+              : !mediaOnly && query.trim().length < 2
                 ? 'Escribe al menos 2 letras.'
                 : 'Sin resultados.'}
           </Txt>
