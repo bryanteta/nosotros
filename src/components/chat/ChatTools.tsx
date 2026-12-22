@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Alert,
-  AppState,
   Image,
   Keyboard,
   Platform,
@@ -17,10 +16,6 @@ import * as Picker from 'expo-image-picker';
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 import {
   requestRecordingPermissionsAsync,
-  RecordingPresets,
-  setAudioModeAsync,
-  useAudioRecorder,
-  useAudioRecorderState,
 } from 'expo-audio';
 import { deleteAsync } from 'expo-file-system/legacy';
 import { useAppLock } from '../../context/AppLockContext';
@@ -32,7 +27,7 @@ import { supabase } from '../../services/supabase';
 import { upload, type Media } from '../../services/chatMedia';
 import { WallpaperEditor } from './Wallpaper';
 import {wallpaper,type Wallpaper} from '../../services/chatStyle';
-import { clock, Voice, VideoCover } from './MediaView';
+import { VideoCover } from './MediaView';
 import { PHOTO_PRESETS, useMediaSettings } from '../../services/mediaSettings';
 
 export const themes = [
@@ -72,7 +67,8 @@ type Props = {
   text: string;
   wallpaper?: Wallpaper;
   aspect:number;
-  mic: React.MutableRefObject<(()=>void)|null>;
+  /** Empieza una nota de voz bloqueada en la barra de escritura */
+  onVoice: () => void;
   background: (w?: Wallpaper) => void;
   customize: (index: number, size: number, name: string) => void;
   name: string;
@@ -220,20 +216,11 @@ export function ChatTools(props: Props) {
   const { colors } = useTheme();
   const { locked } = useAppLock();
   const [editing,setEditing]=useState<Wallpaper>();
-  const [quick,setQuick]=useState(false);
-  React.useImperativeHandle(props.mic, () => () => {
-    Keyboard.dismiss();
-    setQuick(true);
-    setPanel('voice');
-  }, []);
   const [panel, setPanel] = useState('');
   useEffect(()=>{
     props.onPanel(!!panel);
     return ()=>props.onPanel(false);
   },[panel,props.onPanel]);
-  useEffect(() => {
-    if (locked && panel === 'voice') {setQuick(false);setPanel('');}
-  }, [locked, panel]);
   const [files, setFiles] = useState<Asset[]>([]);
   const [caption, setCaption] = useState('');
   const [once, setOnce] = useState(false);
@@ -262,17 +249,9 @@ export function ChatTools(props: Props) {
     fontSize: 16,
     marginVertical: 6,
   };
-  const voiceUri = files.find((f) => f.type === 'voice')?.uri;
-  useEffect(
-    () => () => {
-      if (voiceUri) void deleteAsync(voiceUri, { idempotent: true }).catch(() => {});
-    },
-    [voiceUri],
-  );
   const close = () => {
     if (working) return;
     abort.current?.abort();
-    setQuick(false);
     setPanel('');
     setFiles([]);
     setCaption('');
@@ -452,7 +431,6 @@ export function ChatTools(props: Props) {
             options: 'Compartir',
             preview: 'Antes de enviar',
             schedule: 'Programar mensaje',
-            voice: 'Nota de voz',
             timer: 'Mensajes temporales',
             style: 'Mi chat',
             love: 'Un detalle',
@@ -466,7 +444,10 @@ export function ChatTools(props: Props) {
               <Tile icon="camera" label="Cámara" tint="#2F6E6C" run={() => pick('image')} />
               <Tile icon="videocam" label="Video" tint="#C0446A" run={() => pick('video')} />
               <Tile icon="images" label="Galería" tint="#7451A2" run={() => pick('both')} />
-              <Tile icon="mic" label="Nota de voz" tint="#D0702F" run={() => {setQuick(false);setPanel('voice');}} />
+              <Tile icon="mic" label="Nota de voz" tint="#D0702F" run={() => {
+                close();
+                setTimeout(props.onVoice, 280);
+              }} />
             </View>
             <View className="my-2 h-px bg-line dark:bg-line-dark" />
             <View className="-mx-1 flex-row flex-wrap">
@@ -813,23 +794,10 @@ export function ChatTools(props: Props) {
             ))}
           </>
         )}
-        {panel === 'voice' && (
-          <Recorder signal={props.signal} quick={quick}
-            cancel={close}
-            ready={(a) => {
-              setFiles([a]);
-              setPanel('preview');
-            }}
-          />
-        )}
         {panel === 'preview' && first && (
           <>
             <View className="mb-3 overflow-hidden rounded-2xl bg-paper dark:bg-paper-dark">
-              {first.type === 'voice' ? (
-                <View className="p-3">
-                  <Voice uri={first.uri} />
-                </View>
-              ) : first.type === 'video' ? (
+              {first.type === 'video' ? (
                 <VideoCover uri={first.uri} />
               ) : (
                 <Image source={{ uri: first.uri }} style={{ height: 240 }} resizeMode="contain" />
@@ -920,154 +888,3 @@ export function ChatTools(props: Props) {
   );
 }
 
-function Recorder({ ready, cancel, quick, signal }: { signal:Signal;quick:boolean; ready: (a: Asset) => void; cancel: () => void }) {
-  const recorder = useAudioRecorder({ ...RecordingPresets.HIGH_QUALITY, isMeteringEnabled: true }, (status) => {
-    if (status.isFinished && status.url && !busy.current && live.current && !status.hasError)
-      ready({ uri: status.url, type: 'voice', duration: 300 });
-  });
-  const state = useAudioRecorderState(recorder, 200);
-  useEffect(()=>{
-    if(!state.isRecording)return;
-    signal('recording');
-    const t=setInterval(()=>signal('recording'),3000);
-    return ()=>{clearInterval(t);signal(null)};
-  },[state.isRecording,signal]);
-  const [wave, setWave] = useState<number[]>([]);
-  useEffect(() => {
-    if (state.isRecording && state.metering != null)
-      setWave((prev) => [...prev.slice(-29), Math.max(3, Math.min(40, 40 + (state.metering ?? -40) * 0.65))]);
-  }, [state.isRecording, state.durationMillis, state.metering]);
-  const autoStarted=useRef(false);
-  useEffect(()=>{
-    if(quick&&!autoStarted.current){autoStarted.current=true;void change();}
-  },[quick]);
-  const drag = useRef({ x: 0, y: 0 });
-  const hold = useRef(false);
-  const finishPending = useRef(false);
-  const [started, setStarted] = useState(false);
-  const busy = useRef(false);
-  const live = useRef(true);
-  useEffect(() => {
-    live.current = true;
-    const sub = AppState.addEventListener('change', (s) => {
-      if (s !== 'active' && recorder.isRecording) recorder.pause();
-    });
-    return () => {
-      live.current = false;
-      sub.remove();
-      void setAudioModeAsync({ allowsRecording: false }).catch(() => {});
-    };
-  }, [recorder]);
-  async function change(finish = false) {
-    if (busy.current) {
-      if (finish) finishPending.current = true;
-      return;
-    }
-    busy.current = true;
-    try {
-      if (finish) {
-        const duration = state.durationMillis / 1000;
-        await recorder.stop();
-        if (!recorder.uri) throw Error();
-        ready({ type: 'voice', uri: recorder.uri, duration });
-      } else if (state.isRecording) {
-        recorder.pause();
-        // Sin esperar al siguiente sondeo del estado
-        signal(null);
-      }
-      else {
-        if (!started) {
-          if (!(await requestRecordingPermissionsAsync()).granted)
-            return Alert.alert('Activa el micrófono en Ajustes.');
-          if (!live.current) return;
-          await setAudioModeAsync({
-            allowsRecording: true,
-            playsInSilentMode: true,
-          });
-          await recorder.prepareToRecordAsync();
-          if (!live.current || AppState.currentState !== 'active') {
-            await recorder.stop().catch(() => undefined);
-            return;
-          }
-          setStarted(true);
-        }
-        recorder.record({
-          forDuration: Math.max(1, 300 - state.durationMillis / 1000),
-        });
-        if (finishPending.current) {
-          finishPending.current = false;
-          await recorder.stop();
-          if (recorder.uri && live.current) ready({ type: 'voice', uri: recorder.uri });
-        }
-      }
-    } catch {
-      Alert.alert('No se pudo grabar. Vuelve a intentarlo.');
-    } finally {
-      busy.current = false;
-      finishPending.current = false;
-    }
-  }
-  return (
-    <View className="items-center">
-      <Txt className="mt-1 text-[34px] font-semibold" style={{ fontVariant: ['tabular-nums'], lineHeight: 44 }}>
-        {clock(state.durationMillis / 1000)}
-      </Txt>
-      <Txt variant="caption" tone="muted">
-        {state.isRecording ? 'Grabando… máx. 5:00' : started ? 'En pausa' : 'Máximo 5 minutos'}
-      </Txt>
-      <View className="my-4 h-12 flex-row items-center justify-center">
-        {(wave.length ? wave : Array.from({ length: 30 }, () => 4)).map((h, i) => (
-          <View
-            key={i}
-            style={{
-              width: 4,
-              borderRadius: 2,
-              marginHorizontal: 1.5,
-              height: h,
-              backgroundColor: state.isRecording ? '#4F9A98' : '#A9C9C8',
-            }}
-          />
-        ))}
-      </View>
-      {(!started || hold.current) && (
-        <Pressable
-          accessibilityLabel="Mantener pulsado para grabar"
-          className="items-center"
-          onPressIn={(e) => {
-            drag.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY };
-          }}
-          onLongPress={() => {
-            hold.current = true;
-            void change();
-          }}
-          onTouchEnd={(e) => {
-            if (!hold.current) return;
-            hold.current = false;
-            if (drag.current.x - e.nativeEvent.pageX > 60) cancel();
-            else if (drag.current.y - e.nativeEvent.pageY < 55) void change(true);
-          }}
-        >
-          <View
-            className="items-center justify-center rounded-full bg-teal dark:bg-teal-fill"
-            style={{ width: 84, height: 84, elevation: 4 }}
-          >
-            <Ionicons name="mic" size={38} color="#FFFFFF" />
-          </View>
-          <Txt variant="caption" tone="muted" className="mt-2 text-center">
-            Mantén pulsado para grabar{'\n'}← desliza para cancelar · ↑ para soltar
-          </Txt>
-        </Pressable>
-      )}
-      <View className="mt-4 w-full flex-row">
-        <Button
-          title={state.isRecording ? 'Pausar' : started ? 'Continuar' : 'Grabar'}
-          icon={state.isRecording ? 'pause' : 'mic'}
-          variant={started ? 'outline' : 'secondary'}
-          onPress={() => change()}
-          className={started ? 'mr-2 flex-1' : 'flex-1'}
-        />
-        {started && <Button title="Terminar" icon="checkmark" onPress={() => change(true)} className="flex-1" />}
-      </View>
-    </View>
-  );
-}

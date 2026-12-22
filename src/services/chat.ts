@@ -1,5 +1,6 @@
 import {parseActivity,type Activity} from './chatPresence';
 import type { MessageInfo } from './messageInfo';
+import { parseWave } from './voiceWave';
 import { allowsHeart, HEART_COOLDOWN_MS, limiter, type RoomPeer } from './chatHeart';
 /**
  * Acceso a Supabase para el chat. La seguridad real está en RLS y en las
@@ -46,7 +47,7 @@ export const toMessage = (r: Row): ChatMessage => ({
   senderId: r.sender_id,
   type: r.message_type,
   sticker: r.message_type === "text" && typeof r.media_meta?.sticker === "string" ? r.media_meta.sticker : undefined,
-  media: r.media_path ? { type: r.message_type, path: r.media_path, once: r.once_only, cover:r.once_only?undefined:r.media_meta?.cover, mini: r.once_only ? undefined : r.media_meta?.mini === true || undefined, duration: r.media_meta?.duration } : undefined,
+  media: r.media_path ? { type: r.message_type, path: r.media_path, once: r.once_only, cover:r.once_only?undefined:r.media_meta?.cover, mini: r.once_only ? undefined : r.media_meta?.mini === true || undefined, wave: r.once_only ? undefined : parseWave(r.media_meta?.wave), duration: r.media_meta?.duration } : undefined,
   body: r.body,
   replyToId: r.reply_to_id,
   createdAt: MS(r.created_at) ?? 0,
@@ -121,7 +122,7 @@ export async function insertMessage(o: ChatOutboxItem): Promise<ChatMessage> {
       sender_id: o.senderId,
       message_type: o.media?.type ?? 'text',
       media_path: o.media?.path ?? null,
-      media_meta: o.sticker ? { sticker: o.sticker } : o.media ? { duration: o.media.duration, once: !!o.media.once, cover:o.media.once?undefined:o.media.cover, mini: o.media.once ? undefined : o.media.mini } : null,
+      media_meta: o.sticker ? { sticker: o.sticker } : o.media ? { duration: o.media.duration, once: !!o.media.once, cover:o.media.once?undefined:o.media.cover, mini: o.media.once ? undefined : o.media.mini, wave: o.media.once ? undefined : o.media.wave } : null,
       body: o.body,
       reply_to_id: o.replyToId,
     })

@@ -31,6 +31,9 @@ import type {Spark} from '../services/chispa';
 import {Backdrop} from '../components/chat/Wallpaper';
 import {readWallpaper,type Wallpaper} from '../services/chatStyle';
 import { ChatTools, themes, StyleContext } from '../components/chat/ChatTools';
+import { VoiceComposer, type VoiceAttachment } from '../components/chat/VoiceComposer';
+import { useAppLock } from '../context/AppLockContext';
+import { currentVoice, followingVoice, setFollowing, stopVoice, suspendVoice } from '../services/voicePlayer';
 import { BottomSheet } from '../components/BottomSheet';
 import { MessageInfoSheet } from '../components/chat/MessageInfoSheet';
 import { DateSeparator, UnreadSeparator } from '../components/chat/ChatParts';
@@ -110,6 +113,7 @@ function ChatView({
   const [searchOpen, setSearchOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [panelOpen,setPanelOpen]=useState(false);
+  const { locked } = useAppLock();
   const canRead=focused&&!menuOpen&&!selected&&!searchOpen&&!settingsOpen&&!shelf.visible&&!panelOpen;
   const [readThrough,read]=useState(0);
   const visible=useRef(0);
@@ -613,6 +617,32 @@ function ChatView({
     };
   }, []);
 
+  const sendAttachment = (body: string, attachment?: VoiceAttachment) => {
+    const error = chat.send(body, composer?.kind === 'reply' ? composer.message.id : null, attachment);
+    if (error) throw Error(error);
+    if (composer?.kind === 'reply') setComposer(null);
+    scrollToBottom();
+  };
+
+  // ─── Notas de voz ─────────────────────────────────────────────────────────
+  const messagesRef = useRef(chat.messages);
+  messagesRef.current = chat.messages;
+  useEffect(() => {
+    setFollowing((id) => followingVoice(messagesRef.current, id, uid));
+    return () => {
+      setFollowing(null);
+      stopVoice();
+    };
+  }, [uid]);
+  useEffect(() => {
+    if (!focused || locked) suspendVoice();
+  }, [focused, locked]);
+  useEffect(() => {
+    // Se eliminó, se ocultó o caducó mientras sonaba
+    const now = currentVoice();
+    if (now && !now.local && !chat.messages.some((m) => m.clientId === now.id && !m.deletedAt)) stopVoice(now.id);
+  }, [chat.messages]);
+
   const empty = !chat.loadingInitial && !chat.error && chat.messages.length === 0;
 
   return (
@@ -747,10 +777,22 @@ function ChatView({
           ) : null}
         </View>
 
-        <MessageInput onSticker={composer?.kind==="edit"?undefined:()=>shelf.open()} onMic={composer?.kind==="edit"?undefined:()=>mic.current?.()}
+        <MessageInput onSticker={composer?.kind==="edit"?undefined:()=>shelf.open()}
+          micInstead={!text.trim() && composer?.kind !== 'edit'}
+          voice={
+            <VoiceComposer
+              hidden={!!text.trim() || composer?.kind === 'edit'}
+              active={focused && !locked}
+              couple={coupleId}
+              uid={uid}
+              control={mic}
+              signal={signal}
+              onSend={sendAttachment}
+            />
+          }
           extras={composer?.kind !== 'edit' ? <ChatTools signal={signal} onPanel={setPanelOpen}
             uid={uid} couple={coupleId} text={composer ? '' : text} {...style}
-            mic={mic} aspect={aspect} wallpaper={wallpaper} background={uri=>{
+            onVoice={() => mic.current?.()} aspect={aspect} wallpaper={wallpaper} background={uri=>{
               setWallpaper(uri);(uri?AsyncStorage.setItem(prefKey+'.wall',JSON.stringify(uri)):AsyncStorage.removeItem(prefKey+'.wall')).catch(()=>Alert.alert('No se pudo guardar el fondo.'));
             }}
             customize={(index,size,name) => {
@@ -759,12 +801,7 @@ function ChatView({
               AsyncStorage.setItem(prefKey,JSON.stringify(next)).catch(()=>Alert.alert('No se pudo guardar el estilo.'));
             }}
             scheduled={() => {setText(''); void saveDraft(uid,coupleId,''); stopTyping();}}
-            send={(body,attachment) => {
-              const error=chat.send(body,composer?.message.id ?? null,attachment);
-              if(error) throw Error(error);
-              setComposer(null);
-              scrollToBottom();
-            }}
+            send={sendAttachment}
           /> : null}
           ref={input}
           value={text}

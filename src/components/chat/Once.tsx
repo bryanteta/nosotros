@@ -4,6 +4,7 @@ import * as FS from 'expo-file-system/legacy';
 import * as Capture from 'expo-screen-capture';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
+import { stopVoice } from '../../services/voicePlayer';
 import { supabase } from '../../services/supabase';
 import { SUPABASE } from '../../config/supabase';
 import { useAppLock } from '../../context/AppLockContext';
@@ -92,6 +93,7 @@ export function Once({ message: m, mine }: { message: ChatMessage; mine: boolean
         data: { session },
       } = await supabase.auth.getSession();
       if (!session) throw Error();
+      stopVoice();
       await Capture.preventScreenCaptureAsync(key);
       if (file !== active.current) {
         void Capture.allowScreenCaptureAsync(key).catch(() => {});

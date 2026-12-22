@@ -3,6 +3,7 @@ import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, Switch, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { fetchPreferences, savePreferences, saveShareReceipts } from '../../services/chat';
+import { changeVoice, useVoiceSettings } from '../../services/voiceSettings';
 import { type ChatPreferences, DEFAULT_CHAT_PREFERENCES } from '../../types/chat';
 import { BottomSheet } from '../BottomSheet';
 import { Txt } from '../ui';
@@ -20,6 +21,7 @@ function mutedLabel(until: number | null): string | null {
 /** Preferencias de notificación del chat (se guardan en el servidor, que es quien envía las push). */
 export function ChatSettingsSheet({ visible, uid, onClose }: { visible: boolean; uid: string; onClose: () => void }) {
   const presence=usePresence();
+  const voice = useVoiceSettings();
   const { colors } = useTheme();
   const [prefs, setPrefs] = useState<ChatPreferences>(DEFAULT_CHAT_PREFERENCES);
   const [loading, setLoading] = useState(true);
@@ -119,6 +121,12 @@ export function ChatSettingsSheet({ visible, uid, onClose }: { visible: boolean;
             'Estados, puntos, ondas y corazones. Se detienen si tu teléfono pide reducir el movimiento.',
             presence.animations,
             (v) => void presence.local({ animations: v }),
+          )}
+          {row(
+            'Reproducir audios seguidos',
+            'Al terminar una nota de voz, suena la siguiente si va justo después.',
+            voice.auto,
+            (v) => changeVoice({ auto: v }),
           )}
           <Txt variant="overline" tone="muted" className="mb-1 mt-4">
             Avisos

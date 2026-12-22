@@ -11,7 +11,10 @@ export interface ComposerContext {
 }
 
 interface Props {
-  onMic?: () => void;
+  /** Botón y barra de grabación (siempre montados para no perder una grabación) */
+  voice: React.ReactNode;
+  /** El micrófono ocupa el lugar de Enviar cuando no hay texto */
+  micInstead: boolean;
   extras?: React.ReactNode;
   value: string;
   onChangeText: (t: string) => void;
@@ -24,7 +27,7 @@ interface Props {
 
 /** Barra de escritura: multilínea con altura dinámica, respuesta/edición y enviar. */
 export const MessageInput = forwardRef<TextInput, Props>(function MessageInput(
-  { extras, onSticker, onMic, value, onChangeText, onSend, context, onCancelContext, bottomInset },
+  { extras, onSticker, voice, micInstead, value, onChangeText, onSend, context, onCancelContext, bottomInset },
   ref,
 ) {
   const { colors } = useTheme();
@@ -87,17 +90,7 @@ export const MessageInput = forwardRef<TextInput, Props>(function MessageInput(
             style={{ flex:1, color: colors.ink, fontSize: 16, maxHeight: 132, paddingTop: 10, paddingBottom: 10 }}
           />
         </View>
-        {!trimmed && onMic ? (
-          <Pressable
-            onPress={onMic}
-            accessibilityRole="button"
-            accessibilityLabel="Grabar nota de voz"
-            className="ml-2 h-11 w-11 items-center justify-center rounded-full"
-            style={{ backgroundColor: colors.fill }}
-          >
-            <Ionicons name="mic" size={21} color={colors.paper} />
-          </Pressable>
-        ) : (
+        {micInstead ? null : (
           <Pressable
             onPress={onSend}
             disabled={!canSend}
@@ -114,6 +107,7 @@ export const MessageInput = forwardRef<TextInput, Props>(function MessageInput(
             />
           </Pressable>
         )}
+        {voice}
       </View>
       {nearLimit ? (
         <Text

@@ -1,5 +1,14 @@
 # Changelog
 
+## Notas de voz
+
+- Grabar manteniendo pulsado el micrófono: izquierda cancela, arriba bloquea. Pausa, revisión, borrar y volver a grabar, y envío de una sola apertura.
+- Reproducción dentro de la burbuja: ondas para ir a cualquier punto, 1×, 1.5× y 2× (se recuerda), tiempo transcurrido y restante, y audios nuevos destacados.
+- Un solo reproductor para todo el chat; se libera al salir, bloquear, recibir una llamada o tras 30 s en pausa.
+- Los audios se descargan solo al tocarlos. Los temporales se escuchan con un enlace breve y no se guardan.
+- Al salir o bloquear, el micrófono se cierra y la grabación queda lista para revisar. Nunca graba en segundo plano.
+- Las ondas (40 niveles) viajan en `media_meta.wave`; los audios anteriores muestran un patrón neutro. Sin migración ni módulos nativos nuevos.
+
 ## Información de mensajes
 
 - Mantén pulsado un mensaje propio → Información: vista previa, estado y horas de envío, entrega, lectura, apertura o reproducción y edición.

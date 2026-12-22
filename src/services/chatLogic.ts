@@ -114,6 +114,7 @@ export function sameMessage(a: ChatMessage, b: ChatMessage): boolean {
     a.media?.path === b.media?.path &&
     a.media?.cover === b.media?.cover &&
     !!a.media?.mini === !!b.media?.mini &&
+    a.media?.wave === b.media?.wave &&
     !!a.media?.once === !!b.media?.once &&
     (a.media?.duration ?? null) === (b.media?.duration ?? null)
   );

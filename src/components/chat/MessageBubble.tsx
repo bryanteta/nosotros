@@ -1,6 +1,6 @@
 import { StickerMessage } from './Stickers';
 import { Ionicons } from '@expo/vector-icons';
-import React, { memo, useEffect, useMemo, useRef } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef } from 'react';
 import { Animated, Linking, PanResponder, Pressable, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { splitLinks } from '../../services/chatLogic';
@@ -39,6 +39,8 @@ interface Props {
 import Motion, { ZoomIn } from 'react-native-reanimated';
 import { Once } from './Once';
 import { Attachment } from './MediaView';
+import { VoiceMessage } from './VoiceMessage';
+import { VOICE_BODY } from '../../services/voicePlayer';
 import { StyleContext, gestures } from './ChatTools';
 
 function MessageBubbleBase(props: Props) {
@@ -86,6 +88,9 @@ function MessageBubbleBase(props: Props) {
     Animated.timing(flash, { toValue: 0, duration: 1600, delay: 300, useNativeDriver: false }).start();
   }, [highlighted, flash]);
 
+  const hold = useCallback(() => handlers.current.onLongPress(handlers.current.message), []);
+  // El texto por defecto sobra: ya se ve que es una nota de voz
+  const plainVoice = m.type === 'voice' && !!m.media && !m.media.once && m.body === VOICE_BODY;
   const reactionList = reactions ? Object.values(reactions) : [];
   const textColor = mine ? '#FFFFFF' : colors.ink;
   const metaColor = mine ? 'rgba(255,255,255,0.78)' : colors.muted;
@@ -172,7 +177,21 @@ function MessageBubbleBase(props: Props) {
             </Pressable>
           ) : null}
 
-          {!deleted && m.media && m.status === 'sent' && (m.media.once?<Once message={m} mine={mine}/>:<Attachment media={m.media} temporary={!!m.expiresAt} receivedId={mine ? undefined : m.id}/>)}
+          {!deleted && m.media && m.status === 'sent' && (m.media.once?<Once message={m} mine={mine}/>:m.type !== 'voice' && <Attachment media={m.media} temporary={!!m.expiresAt} receivedId={mine ? undefined : m.id}/>)}
+          {!deleted && m.type === 'voice' && m.media && !m.media.once ? (
+            <VoiceMessage
+              id={m.clientId}
+              path={m.media.path}
+              duration={m.media.duration}
+              wave={m.media.wave}
+              temporary={!!m.expiresAt}
+              receivedId={mine ? undefined : m.id}
+              createdAt={m.createdAt}
+              mine={mine}
+              accent={style.color}
+              onLongPress={hold}
+            />
+          ) : null}
           {!deleted && m.type==='text' && gestures.includes(m.body || '') &&
             <Motion.Text entering={ZoomIn.springify()} style={{fontSize:40,textAlign:'center'}}>{m.body?.split(' ')[0]}</Motion.Text>}
           {deleted ? (
@@ -180,7 +199,7 @@ function MessageBubbleBase(props: Props) {
               <Ionicons name="ban-outline" size={14} color={colors.muted} />
               <Text style={{ color: colors.muted, fontStyle: 'italic', fontSize: 14, marginLeft: 6 }}>Este mensaje fue eliminado</Text>
             </View>
-          ) : m.sticker ? <StickerMessage id={m.sticker} messageKey={m.clientId} createdAt={m.createdAt} /> : (
+          ) : m.sticker ? <StickerMessage id={m.sticker} messageKey={m.clientId} createdAt={m.createdAt} /> : plainVoice ? null : (
             <Text style={{ color: textColor, fontSize: style.size, lineHeight: style.size + 6 }}>
               {splitLinks(m.body ?? '').map((part, i) =>
                 part.url ? (

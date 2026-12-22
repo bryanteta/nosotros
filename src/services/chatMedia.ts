@@ -17,6 +17,8 @@ export type Media = {
   cover?: string;
   /** La foto tiene una miniatura ligera en el servidor (miniPath) */
   mini?: boolean;
+  /** Ondas de una nota de voz (voiceWave.ts) */
+  wave?: string;
 };
 export const bucket = 'chat-private';
 export const MINI_WIDTH = 480;

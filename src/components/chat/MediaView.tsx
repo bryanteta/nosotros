@@ -12,12 +12,13 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { useVideoPlayer, VideoView } from 'expo-video';
 
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppLock } from '../../context/AppLockContext';
 import { retryDelay } from '../../services/backoff';
+import { clock } from '../../services/clock';
+import { suspendVoice } from '../../services/voicePlayer';
 import { markOpened } from '../../services/chat';
 import type { Media } from '../../services/chatMedia';
 import { dropFiles as forgetFiles, NotWanted } from '../../services/fileCache';
@@ -38,78 +39,6 @@ import { useCouple } from '../../context/CoupleContext';
 import { uploadInstantPhoto } from '../../services/db';
 import { saveToGallery } from '../../services/saveImage';
 import { useTheme } from '../../context/ThemeContext';
-import { Txt } from '../ui';
-
-export function clock(seconds: number) {
-  return Math.floor(seconds / 60) + ':' + String(Math.floor(seconds % 60)).padStart(2, '0');
-}
-
-// ─── Nota de voz ─────────────────────────────────────────────────────────────
-
-export function Voice({ uri, onPlay }: { uri: string; onPlay?: () => void }) {
-  const player = useAudioPlayer(uri);
-  const state = useAudioPlayerStatus(player);
-  const [rate, setRate] = useState(1);
-  const { colors } = useTheme();
-  useEffect(() => {
-    const sub = AppState.addEventListener('change', (s) => {
-      if (s !== 'active') player.pause();
-    });
-    return () => sub.remove();
-  }, [player]);
-  const started = useRef(onPlay);
-  started.current = onPlay;
-  useEffect(() => {
-    if (state.playing) started.current?.();
-  }, [state.playing]);
-  const progress = state.duration ? Math.min(1, (state.currentTime || 0) / state.duration) : 0;
-  return (
-    <View className="flex-row items-center rounded-2xl bg-card p-3 dark:bg-card-dark">
-      <Pressable
-        accessibilityLabel={state.playing ? 'Pausar' : 'Escuchar'}
-        disabled={!state.isLoaded}
-        onPress={async () => {
-          if (state.playing) return player.pause();
-          if (state.currentTime >= state.duration - 0.05) await player.seekTo(0);
-          player.play();
-        }}
-        className="h-11 w-11 items-center justify-center rounded-full bg-teal dark:bg-teal-fill"
-      >
-        {state.isLoaded ? (
-          <Ionicons
-            name={state.playing ? 'pause' : 'play'}
-            size={20}
-            color="#FFFFFF"
-            style={{ marginLeft: state.playing ? 0 : 2 }}
-          />
-        ) : (
-          <ActivityIndicator color="#FFFFFF" />
-        )}
-      </Pressable>
-      <View className="mx-3 flex-1">
-        <View className="h-1.5 overflow-hidden rounded-full" style={{ backgroundColor: colors.line }}>
-          <View className="h-1.5 rounded-full" style={{ backgroundColor: colors.teal, width: `${progress * 100}%` }} />
-        </View>
-        <Txt variant="caption" tone="muted" className="mt-1.5" style={{ fontVariant: ['tabular-nums'] }}>
-          {clock(state.currentTime || 0)} / {clock(state.duration || 0)}
-        </Txt>
-      </View>
-      <Pressable
-        accessibilityLabel="Cambiar velocidad"
-        onPress={() => {
-          const next = rate === 2 ? 1 : rate + 0.5;
-          player.setPlaybackRate(next);
-          setRate(next);
-        }}
-        className="rounded-full bg-teal-soft px-2.5 py-1 dark:bg-teal-soft-dark"
-      >
-        <Txt tone="teal" className="text-[13px] font-semibold">
-          {rate}×
-        </Txt>
-      </Pressable>
-    </View>
-  );
-}
 
 /** Al desmontarse, useVideoPlayer libera el reproductor */
 export function Movie({ uri, onEnd, onPlay }: { uri: string; onEnd?: () => void; onPlay?: () => void }) {
@@ -124,7 +53,10 @@ export function Movie({ uri, onEnd, onPlay }: { uri: string; onEnd?: () => void;
     });
     const end = player.addListener('playToEnd', () => ended.current?.());
     const play = player.addListener('playingChange', (e) => {
-      if (e.isPlaying) started.current?.();
+      if (!e.isPlaying) return;
+      // Un solo sonido a la vez
+      suspendVoice();
+      started.current?.();
     });
     return () => {
       app.remove();
@@ -256,11 +188,6 @@ function AttachmentBase({
       clearTimeout(retry);
     };
   }, [isImage, media, temporary, locked, preview, near, settings, tries]);
-  // Las notas de voz pesan poco: se adelantan si la descarga automática está permitida
-  useEffect(() => {
-    if (media.type !== 'voice' || temporary || locked || !near || !autoDownload()) return;
-    original(media.path, false, () => isNear(media.path)).catch(() => undefined);
-  }, [media, temporary, locked, near, settings]);
   useEffect(() => {
     if (!locked) return;
     opening.current += 1;
@@ -275,7 +202,7 @@ function AttachmentBase({
     setFailed(false);
     try {
       // El original solo se descarga aquí. Los videos se ven mientras se descargan
-      const streamed = media.type === 'video' || (temporary && !isImage);
+      const streamed = media.type === 'video';
       const uri = streamed
         ? peekOriginal(media.path, temporary) ?? (await streamUrl(media.path, temporary))
         : await original(media.path, temporary);
@@ -332,7 +259,7 @@ function AttachmentBase({
               />
             ) : null}
           </View>
-        ) : media.type === 'video' ? (
+        ) : (
           <View style={{ width: 220, height: 150, borderRadius: 14, overflow: 'hidden', backgroundColor: '#111' }}>
             {media.cover ? (
               <Image
@@ -357,21 +284,6 @@ function AttachmentBase({
                 <Text style={{ color: '#FFFFFF', fontSize: 11.5, fontWeight: '600' }}>{clock(media.duration)}</Text>
               </View>
             ) : null}
-          </View>
-        ) : (
-          <View
-            className="flex-row items-center rounded-2xl bg-card px-3 py-2.5 dark:bg-card-dark"
-            style={{ minWidth: 190 }}
-          >
-            <View className="h-9 w-9 items-center justify-center rounded-full bg-teal dark:bg-teal-fill">
-              <Ionicons name="play" size={18} color="#FFFFFF" style={{ marginLeft: 2 }} />
-            </View>
-            <View className="ml-3">
-              <Text style={{ color: colors.ink, fontWeight: '600', fontSize: 14 }}>Nota de voz</Text>
-              {media.duration ? (
-                <Text style={{ color: colors.muted, fontSize: 12 }}>{clock(media.duration)}</Text>
-              ) : null}
-            </View>
           </View>
         )}
         {busy ? (
@@ -414,7 +326,7 @@ function Viewer({
   media: Media;
   temporary: boolean;
   uri: string;
-  /** La foto ya se ve, o el audio o video empezó a sonar */
+  /** La foto ya se ve, o el video empezó */
   seen: () => void;
   close: () => void;
 }) {
@@ -468,10 +380,8 @@ function Viewer({
   return (
     <Modal onRequestClose={close} animationType="fade" statusBarTranslucent>
       <View style={{ flex: 1, backgroundColor: '#0B0F0F' }}>
-        <View style={{ flex: 1, justifyContent: 'center', paddingHorizontal: media.type === 'voice' ? 20 : 0 }}>
-          {media.type === 'voice' ? (
-            <Voice uri={uri} onPlay={seen} />
-          ) : media.type === 'video' ? (
+        <View style={{ flex: 1, justifyContent: 'center', paddingHorizontal: 0 }}>
+          {media.type === 'video' ? (
             <Movie
               uri={uri}
               onPlay={seen}
@@ -510,7 +420,7 @@ function Viewer({
             <Ionicons name="close" size={24} color="#FFFFFF" />
           </Pressable>
           <Text style={{ color: 'rgba(255,255,255,0.85)', fontSize: 15, fontWeight: '600' }}>
-            {media.type === 'video' ? 'Video' : media.type === 'voice' ? 'Nota de voz' : 'Foto'}
+            {media.type === 'video' ? 'Video' : 'Foto'}
           </Text>
           <View style={{ width: 44 }} />
         </View>
