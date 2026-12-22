@@ -44,7 +44,7 @@ export const toMessage = (r: Row): ChatMessage => ({
   senderId: r.sender_id,
   type: r.message_type,
   sticker: r.message_type === "text" && typeof r.media_meta?.sticker === "string" ? r.media_meta.sticker : undefined,
-  media: r.media_path ? { type: r.message_type, path: r.media_path, once: r.once_only, cover:r.once_only?undefined:r.media_meta?.cover, duration: r.media_meta?.duration } : undefined,
+  media: r.media_path ? { type: r.message_type, path: r.media_path, once: r.once_only, cover:r.once_only?undefined:r.media_meta?.cover, mini: r.once_only ? undefined : r.media_meta?.mini === true || undefined, duration: r.media_meta?.duration } : undefined,
   body: r.body,
   replyToId: r.reply_to_id,
   createdAt: MS(r.created_at) ?? 0,
@@ -119,7 +119,7 @@ export async function insertMessage(o: ChatOutboxItem): Promise<ChatMessage> {
       sender_id: o.senderId,
       message_type: o.media?.type ?? 'text',
       media_path: o.media?.path ?? null,
-      media_meta: o.sticker ? { sticker: o.sticker } : o.media ? { duration: o.media.duration, once: !!o.media.once, cover:o.media.once?undefined:o.media.cover } : null,
+      media_meta: o.sticker ? { sticker: o.sticker } : o.media ? { duration: o.media.duration, once: !!o.media.once, cover:o.media.once?undefined:o.media.cover, mini: o.media.once ? undefined : o.media.mini } : null,
       body: o.body,
       reply_to_id: o.replyToId,
     })
@@ -335,30 +335,54 @@ export interface ChatRealtimeHandlers {
   onDisconnected: () => void;
 }
 
-/** Una sola conexión para mensajes, reacciones y confirmaciones de la pareja. */
-export function subscribeChat(coupleId: string, h: ChatRealtimeHandlers): Unsubscribe {
+type Feed = { channel: RealtimeChannel; connected: boolean; listeners: Set<Partial<ChatRealtimeHandlers>> };
+const feeds = new Map<string, Feed>();
+
+/**
+ * Un solo canal de cambios por pareja para toda la app. Lo comparten la pantalla del chat y el
+ * contador de no leídos; antes cada uno abría el suyo y cada mensaje llegaba dos veces.
+ */
+export function subscribeChat(coupleId: string, h: Partial<ChatRealtimeHandlers>): Unsubscribe {
+  const feed = feeds.get(coupleId) ?? openFeed(coupleId);
+  feed.listeners.add(h);
+  // Quien llega con el canal ya abierto también debe pedir lo que se perdió
+  if (feed.connected) queueMicrotask(() => feed.listeners.has(h) && h.onConnected?.());
+  return () => {
+    if (!feed.listeners.delete(h) || feed.listeners.size) return;
+    if (feeds.get(coupleId) === feed) feeds.delete(coupleId);
+    void supabase.removeChannel(feed.channel);
+  };
+}
+
+function openFeed(coupleId: string): Feed {
   seq += 1;
+  const listeners: Feed['listeners'] = new Set();
+  const tell = (run: (h: Partial<ChatRealtimeHandlers>) => void) => [...listeners].forEach(run);
   const filter = `couple_id=eq.${coupleId}`;
-  const channel = supabase
+  const feed = { connected: false, listeners } as Feed;
+  feeds.set(coupleId, feed);
+  feed.channel = supabase
     .channel(`chat-db-${coupleId}-${seq}`)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_messages', filter }, (p) => {
-      if (p.new && (p.new as Row).id) h.onMessage(toMessage(p.new as Row));
+      if (p.new && (p.new as Row).id) {
+        const m = toMessage(p.new as Row);
+        tell((h) => h.onMessage?.(m));
+      }
     })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_reactions', filter }, (p) => {
       const r = p.new as Row;
-      if (r?.message_id) h.onReaction(r.message_id, r.user_id, r.emoji ?? null);
+      if (r?.message_id) tell((h) => h.onReaction?.(r.message_id, r.user_id, r.emoji ?? null));
     })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_read_state', filter }, (p) => {
       const r = p.new as Row;
-      if (r?.user_id) h.onReadState(toReadState(r));
+      if (r?.user_id) tell((h) => h.onReadState?.(toReadState(r)));
     })
     .subscribe((status) => {
-      if (status === 'SUBSCRIBED') h.onConnected();
-      else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') h.onDisconnected();
+      feed.connected = status === 'SUBSCRIBED';
+      if (feed.connected) tell((h) => h.onConnected?.());
+      else tell((h) => h.onDisconnected?.());
     });
-  return () => {
-    void supabase.removeChannel(channel);
-  };
+  return feed;
 }
 
 export interface ChatRoom {
@@ -465,21 +489,17 @@ export function subscribeUnread(coupleId: string, uid: string, onCount: (n: numb
     if (timer) clearTimeout(timer);
     timer = setTimeout(load, 250);
   };
-  seq += 1;
-  const filter = `couple_id=eq.${coupleId}`;
-  const channel = supabase
-    .channel(`chat-unread-${coupleId}-${seq}`)
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_messages', filter }, schedule)
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_read_state', filter }, (p) => {
+  const unsubscribe = subscribeChat(coupleId, {
+    onMessage: schedule,
+    onReadState: (s) => {
       // Solo mis propias marcas cambian mi contador
-      if ((p.new as Row)?.user_id === uid) schedule();
-    })
-    .subscribe((status) => {
-      if (status === 'SUBSCRIBED') schedule();
-    });
+      if (s.userId === uid) schedule();
+    },
+    onConnected: schedule,
+  });
   return () => {
     alive = false;
     if (timer) clearTimeout(timer);
-    void supabase.removeChannel(channel);
+    unsubscribe();
   };
 }

@@ -14,6 +14,8 @@ export async function saveToGallery(url: string): Promise<void> {
     await FileSystem.writeAsStringAsync(target, url.slice(url.indexOf(',') + 1), {
       encoding: FileSystem.EncodingType.Base64,
     });
+  } else if (url.startsWith('file:')) {
+    await FileSystem.copyAsync({ from: url, to: target });
   } else {
     // Original en JPEG, a resolución completa
     const res = await FileSystem.downloadAsync(url.replace('/upload/', '/upload/f_jpg/'), target);

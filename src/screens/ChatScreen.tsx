@@ -48,7 +48,9 @@ import { useChat } from '../hooks/useChat';
 import type { RootStackParamList } from '../navigation/types';
 import { joinChatRoom, type ChatRoom } from '../services/chat';
 import { setChatOnScreen } from '../services/notifications';
-import { buildRows, canEdit, displayStatus, firstUnread, type ChatRow } from '../services/chatLogic';
+import { setNear } from '../services/mediaFiles';
+import { clearTemp, openCache } from '../services/fileCache';
+import { buildRows, mediaNear, canEdit, displayStatus, firstUnread, type ChatRow } from '../services/chatLogic';
 import { loadDraft, saveDraft } from '../services/chatStorage';
 import type { ChatMessage } from '../types/chat';
 import { firstName } from '../utils/format';
@@ -56,6 +58,7 @@ import { success, tapLight } from '../utils/haptics';
 import { useCaptureGuard } from '../hooks/useCaptureGuard';
 
 const TYPING_IDLE_MS = 3_000;
+const KEEP_POSITION = { minIndexForVisible: 0 };
 const TYPING_THROTTLE_MS = 2_500;
 const TYPING_SHOW_MS = 6_000;
 
@@ -107,8 +110,17 @@ function ChatView({
   const visible=useRef(0);
   const viewing=useRef(canRead);
   viewing.current=canRead;
+  useState(() => void openCache(uid, coupleId));
+  const rowsRef = useRef<ChatRow[]>([]);
+  useEffect(() => () => {
+    // Al salir del chat se borran del teléfono los archivos de mensajes temporales
+    setNear([]);
+    void clearTemp();
+  }, []);
   const visibility=useRef({minimumViewTime:450,viewAreaCoveragePercentThreshold:35}).current;
-  const viewed=useCallback(({viewableItems}:{viewableItems:{item:ChatRow}[]})=>{
+  const viewed=useCallback(({viewableItems}:{viewableItems:{item:ChatRow;index:number|null}[]})=>{
+    const seen=viewableItems.map(v=>v.index??0);
+    if(seen.length)setNear(mediaNear(rowsRef.current,Math.min(...seen),Math.max(...seen)));
     const at=visibleRead(viewableItems.map(v=>v.item),uid);
     visible.current=at;
     if(viewing.current && at)read(prev=>Math.max(prev,at));
@@ -266,13 +278,19 @@ function ChatView({
   }, [unreadMark, chat.loadingInitial, chat.openedReadAt, chat.messages, uid]);
 
   const rows = useMemo(
-    () => buildRows(chat.messages, { firstUnreadId: unreadMark?.id, unreadCount: unreadMark?.count }),
+    () => buildRows(chat.messages, { firstUnreadId: unreadMark?.id, unreadCount: unreadMark?.count, previous: rowsRef.current }),
     [chat.messages, unreadMark],
   );
+  // Al abrir o llegar algo nuevo abajo, antes del primer aviso de filas visibles
+  const lowest = useRef(0);
+  useEffect(() => {
+    if (lowest.current < 60) setNear(mediaNear(rows, 0, 6));
+  }, [rows]);
 
   // ─── Scroll ───────────────────────────────────────────────────────────────
   const list = useRef<FlatList<ChatRow>>(null);
   const [awayFromBottom, setAwayFromBottom] = useState(false);
+  const [reading, setReading] = useState(false);
   const [newWhileAway, setNewWhileAway] = useState(0);
   const newestId = useRef<string | null>(null);
   useEffect(() => {
@@ -285,6 +303,10 @@ function ChatView({
   }, [chat.messages, uid, awayFromBottom]);
 
   const onScroll = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const y = e.nativeEvent.contentOffset.y;
+    lowest.current = y;
+    // Leyendo más arriba: lo que llegue abajo no debe mover lo que se está leyendo
+    setReading((prev) => (prev === y > 60 ? prev : y > 60));
     const away = e.nativeEvent.contentOffset.y > 350;
     setAwayFromBottom((prev) => (prev === away ? prev : away));
     if (!away) setNewWhileAway(0);
@@ -296,7 +318,6 @@ function ChatView({
   };
 
   const [highlight, setHighlight] = useState<string | null>(null);
-  const rowsRef = useRef(rows);
   rowsRef.current = rows;
   const jumpTo = useCallback(
     async (id: string) => {
@@ -618,9 +639,10 @@ function ChatView({
               keyboardDismissMode="interactive"
               onEndReached={loadOlder}
               onEndReachedThreshold={0.4}
-              initialNumToRender={24}
-              maxToRenderPerBatch={20}
-              windowSize={11}
+              initialNumToRender={14}
+              maxToRenderPerBatch={10}
+              windowSize={7}
+              maintainVisibleContentPosition={reading ? KEEP_POSITION : undefined}
               removeClippedSubviews={Platform.OS === 'android'}
               onScrollToIndexFailed={(info) => {
                 list.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: false });

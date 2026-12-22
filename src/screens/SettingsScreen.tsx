@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import React, { useState } from 'react';
 import { Alert, Image, Pressable, View } from 'react-native';
+import { StorageCard } from '../components/StorageCard';
 import { PrivacySecurityCard } from '../components/PrivacySecurityCard';
 import { AvatarFace } from '../components/Avatar';
 import { AvatarPicker } from '../components/AvatarPicker';
@@ -15,7 +16,7 @@ import { useAuth } from '../context/AuthContext';
 import { useCouple } from '../context/CoupleContext';
 import { useTheme } from '../context/ThemeContext';
 import { cloudinaryEnabled } from '../config/cloudinary';
-import { clearChatStorage } from '../services/chatStorage';
+import { clearLocalChat } from '../services/localData';
 import { migrateBase64Photos, notifyPartner, unlinkCouple, updateAnniversary, updateAvatar } from '../services/db';
 import { formatLongDate, tsToDate } from '../utils/date';
 import { firstName, formatInviteCode } from '../utils/format';
@@ -67,7 +68,7 @@ export default function SettingsScreen() {
           style: 'destructive',
           onPress: () =>
             unlinkCouple(userDoc.uid, couple.coupleId)
-              .then(clearChatStorage)
+              .then(clearLocalChat)
               .catch((e: Error) => Alert.alert('Error', e.message)),
         },
       ],
@@ -215,6 +216,8 @@ export default function SettingsScreen() {
       </Card>
 
       <PrivacySecurityCard />
+
+      <StorageCard />
 
       {cloudinaryEnabled() ? (
         <Card className="mt-4">

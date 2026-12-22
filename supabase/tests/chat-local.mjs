@@ -37,6 +37,9 @@ create schema cron;create function cron.schedule(text,text,text) returns int lan
   const presence=readFileSync('supabase/migrations/20261223_006_presence.sql','utf8');
   await exec(presence);
   await exec(presence);
+  const minis=readFileSync('supabase/migrations/20261224_007_miniatures.sql','utf8');
+  await exec(minis);
+  await exec(minis);
   await exec(`create schema vault;create table vault.secrets(name text,decrypted_secret text);
 create view vault.decrypted_secrets as select * from vault.secrets;
 create function vault.create_secret(secret text,label text) returns void language sql as $$ insert into vault.secrets values(label,secret) $$;`);
@@ -111,7 +114,7 @@ values(auth.uid(),'ijklmnop',${cid},'test','video','${single}','{"once":true}')`
   assert.ok(await claim(2));
   assert.equal(await claim(2), null);
   await exec("update chat_messages set expires_at=now()-interval '1 minute' where once_only");
-  await exec(stickers.split('$expire$')[1]);
+  await exec(minis.split('$expire$')[1]);
   assert.equal((await db.query('select * from chat_purge')).rows.length, 1);
   await exec('set role authenticated');
   await login(1);
@@ -119,7 +122,7 @@ values(auth.uid(),'ijklmnop',${cid},'test','video','${single}','{"once":true}')`
   await exec(`insert into storage.objects(bucket_id,name) values('chat-private','${file}');
     insert into chat_stickers(couple_id,path,pack,color) values(${cid},'${file}','Viaje','#FFFFFF');`);
   await exec(`reset role; update storage.objects set created_at=now()-interval '2 days' where name='${file}'`);
-  await exec(stickers.split('$expire$')[1]);
+  await exec(minis.split('$expire$')[1]);
   assert.equal((await db.query('select * from chat_purge')).rows.length,1);
   await exec('set role authenticated');
   await login(2);
@@ -132,6 +135,30 @@ values(auth.uid(),'ijklmnop',${cid},'test','video','${single}','{"once":true}')`
   await login(1);
   await exec('delete from chat_stickers; reset role');
   assert.equal((await db.query('select * from chat_purge')).rows.length,2);
+  await exec('set role authenticated');
+  // Miniatura: se lee como su foto, sobrevive a la limpieza y se borra con ella
+  const photo = path.replace('abcdefgh.mp4','photo12345.jpg');
+  const mini = photo.replace('.jpg','-mini.jpg');
+  const visibleMini = async () => (await db.query(`select * from storage.objects where name='${mini}'`)).rows.length;
+  await exec(`select chat_set_timer(${cid},0); insert into storage.objects(bucket_id,name) values('chat-private','${photo}'),('chat-private','${mini}')`);
+  assert.equal(await visibleMini(),0);
+  await exec(`insert into chat_messages(sender_id,client_message_id,couple_id,message_type,media_path,media_meta,body)
+    values(auth.uid(),'photo12345',${cid},'image','${photo}','{"mini":true}','Foto')`);
+  assert.equal(await visibleMini(),1);
+  await login(3);
+  assert.equal(await visibleMini(),0);
+  await login(2);
+  assert.equal(await visibleMini(),1);
+  await exec(`reset role; update storage.objects set created_at=now()-interval '2 days' where name in ('${photo}','${mini}')`);
+  await exec(minis.split('$expire$')[1]);
+  const queued = async () => (await db.query(`select * from chat_purge where path in ('${photo}','${mini}')`)).rows.length;
+  assert.equal(await queued(),0);
+  await exec('set role authenticated');
+  await login(1);
+  await exec("select chat_delete_message((select id from chat_messages where client_message_id='photo12345'))");
+  assert.equal(await visibleMini(),0);
+  await exec('reset role');
+  assert.equal(await queued(),2);
   await exec('set role authenticated');
   await exec('select unlink_couple(); reset role');
   await count(0);

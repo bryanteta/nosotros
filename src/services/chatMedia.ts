@@ -7,6 +7,7 @@ import * as FS from 'expo-file-system/legacy';
 import { SUPABASE } from '../config/supabase';
 import { supabase } from './supabase';
 import { newClientId } from './chatLogic';
+import { adopt } from './fileCache';
 
 export type Media = {
   type: 'voice' | 'image' | 'video';
@@ -14,8 +15,42 @@ export type Media = {
   duration?: number;
   once?: boolean;
   cover?: string;
+  /** La foto tiene una miniatura ligera en el servidor (miniPath) */
+  mini?: boolean;
 };
 export const bucket = 'chat-private';
+export const MINI_WIDTH = 480;
+export const MINI_COMPRESS = 0.6;
+export const miniPath = (path: string) => path.replace(/\.[a-z0-9]+$/i, '-mini.jpg');
+
+type Session = { access_token: string };
+/** Sube la miniatura. Si falla, la foto se envía igual y cada teléfono crea la suya. */
+async function sendMini(uri: string, path: string, session: Session): Promise<boolean> {
+  let small: string | undefined;
+  try {
+    small = (
+      await manipulateAsync(uri, [{ resize: { width: MINI_WIDTH } }], {
+        compress: MINI_COMPRESS,
+        format: SaveFormat.JPEG,
+      })
+    ).uri;
+    await adopt(miniPath(path), small, true);
+    const res = await FS.uploadAsync(SUPABASE.url + '/storage/v1/object/' + bucket + '/' + miniPath(path), small, {
+      uploadType: FS.FileSystemUploadType.BINARY_CONTENT,
+      httpMethod: 'POST',
+      headers: {
+        Authorization: 'Bearer ' + session.access_token,
+        apikey: SUPABASE.publishableKey,
+        'Content-Type': 'image/jpeg',
+      },
+    });
+    return res.status >= 200 && res.status < 300;
+  } catch {
+    return false;
+  } finally {
+    if (small) void FS.deleteAsync(small, { idempotent: true }).catch(() => undefined);
+  }
+}
 
 export async function upload(
   uri: string,
@@ -58,6 +93,14 @@ export async function upload(
     }
   }
   if (signal.aborted) throw Error('Cancelado');
+  // Lo que acabo de enviar no hace falta descargarlo. Se deja en la carpeta temporal: pasa a la
+  // caché solo cuando se confirma que el mensaje no es temporal. Lo de una sola vez, nunca.
+  if (!once) await adopt(path, uri, true);
+  const miniSent = type === 'image' && !once ? sendMini(uri, path, session) : Promise.resolve(false);
+  const attached = async () => ({
+    clientId,
+    media: { type, path, duration, once, cover, mini: (await miniSent) || undefined },
+  });
   if (info.size > CHUNK) {
     const endpoint = SUPABASE.url + '/storage/v1/upload/resumable';
     const headers = {
@@ -115,7 +158,7 @@ export async function upload(
     } finally {
       file.close();
     }
-    return { clientId, media: { type, path, duration, once, cover } };
+    return await attached();
   }
   const task = FS.createUploadTask(
     SUPABASE.url + '/storage/v1/object/' + (once ? 'chat-once' : bucket) + '/' + path,
@@ -139,7 +182,7 @@ export async function upload(
     const result = await task.uploadAsync();
     if (!result || result.status < 200 || result.status >= 300)
       throw Error('No se pudo subir. Revisa la conexión y el almacenamiento.');
-    return { clientId, media: { type, path, duration, once, cover } };
+    return await attached();
   } finally {
     signal.removeEventListener('abort', cancel);
   }

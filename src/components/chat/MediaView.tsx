@@ -17,8 +17,20 @@ import { useVideoPlayer, VideoView } from 'expo-video';
 
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppLock } from '../../context/AppLockContext';
-import { bucket, type Media } from '../../services/chatMedia';
-import { supabase } from '../../services/supabase';
+import { retryDelay } from '../../services/backoff';
+import type { Media } from '../../services/chatMedia';
+import { dropFiles as forgetFiles, NotWanted } from '../../services/fileCache';
+import {
+  autoDownload,
+  isNear,
+  original,
+  peekOriginal,
+  peekThumb,
+  streamUrl,
+  thumb,
+  useNear,
+} from '../../services/mediaFiles';
+import { useMediaSettings } from '../../services/mediaSettings';
 import * as FS from 'expo-file-system/legacy';
 import { useAuth } from '../../context/AuthContext';
 import { useCouple } from '../../context/CoupleContext';
@@ -29,25 +41,6 @@ import { Txt } from '../ui';
 
 export function clock(seconds: number) {
   return Math.floor(seconds / 60) + ':' + String(Math.floor(seconds % 60)).padStart(2, '0');
-}
-
-// ─── Enlaces firmados ────────────────────────────────────────────────────────
-// La lista desmonta las burbujas que salen de la pantalla. Sin esta caché, cada vez
-// que una foto vuelve a aparecer se pedía un enlace nuevo y la imagen se descargaba
-// otra vez (parpadeo y datos de más).
-const signedCache = new Map<string, { url: string; until: number }>();
-
-async function signedUrl(path: string, temporary: boolean): Promise<string> {
-  const key = (temporary ? 't:' : 'p:') + path;
-  const hit = signedCache.get(key);
-  if (hit && hit.until > Date.now()) return hit.url;
-  const ttl = temporary ? 60 : 3600;
-  const result = await supabase.storage.from(bucket).createSignedUrl(path, ttl);
-  if (!result.data) throw Error();
-  // Se reutiliza hasta un poco antes de que caduque
-  signedCache.set(key, { url: result.data.signedUrl, until: Date.now() + (ttl - 30) * 1000 });
-  if (signedCache.size > 300) signedCache.delete(signedCache.keys().next().value as string);
-  return result.data.signedUrl;
 }
 
 // ─── Nota de voz ─────────────────────────────────────────────────────────────
@@ -112,8 +105,21 @@ export function Voice({ uri }: { uri: string }) {
   );
 }
 
-export function Movie({ uri }: { uri: string }) {
+/** Al desmontarse, useVideoPlayer libera el reproductor */
+export function Movie({ uri, onEnd }: { uri: string; onEnd?: () => void }) {
   const player = useVideoPlayer(uri);
+  const ended = useRef(onEnd);
+  ended.current = onEnd;
+  useEffect(() => {
+    const app = AppState.addEventListener('change', (s) => {
+      if (s !== 'active') player.pause();
+    });
+    const end = player.addListener('playToEnd', () => ended.current?.());
+    return () => {
+      app.remove();
+      end.remove();
+    };
+  }, [player]);
   return <VideoView player={player} nativeControls contentFit="contain" style={{ width: '100%', height: '100%' }} />;
 }
 
@@ -188,93 +194,84 @@ function ViewerAction({
 
 // ─── Adjunto dentro de la burbuja ────────────────────────────────────────────
 
-export function Attachment({ media, temporary }: { media: Media; temporary: boolean }) {
-  const { userDoc } = useAuth();
-  const { couple, partner } = useCouple();
+export const Attachment = React.memo(AttachmentBase);
+function AttachmentBase({ media, temporary }: { media: Media; temporary: boolean }) {
   const { colors } = useTheme();
   const { locked } = useAppLock();
-  const { top, bottom } = useSafeAreaInsets();
-  const toast = useToast();
-  const [sharing, setSharing] = useState(false);
-  const [shared, setShared] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState(false);
-  const [preview, setPreview] = useState('');
+  const settings = useMediaSettings();
+  const near = useNear(media.path);
+  const isImage = media.type === 'image';
+  // Si ya está en el teléfono se pinta al instante
+  const [preview, setPreview] = useState(() => (isImage ? peekThumb(media.path, temporary) ?? '' : ''));
   const [loaded, setLoaded] = useState(false);
+  const [tries, setTries] = useState(0);
   const [full, setFull] = useState('');
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
-
-  async function remember() {
-    if (!couple || !userDoc || !FS.cacheDirectory || sharing || temporary) return;
-    setSharing(true);
-    const localUri = FS.cacheDirectory + 'memory-' + Date.now() + '.jpg';
-    try {
-      const result = await FS.downloadAsync(full, localUri);
-      if (result.status !== 200) throw Error();
-      await uploadInstantPhoto({
-        sender: userDoc,
-        partner,
-        coupleId: couple.coupleId,
-        localUri,
-        caption: 'Del chat',
-      });
-      setShared(true);
-      toast.show('Compartida en Fotos');
-    } catch {
-      Alert.alert('No se pudo compartir', 'Revisa tu conexión e inténtalo otra vez.');
-    } finally {
-      setSharing(false);
-      void FS.deleteAsync(localUri, { idempotent: true }).catch(() => {});
-    }
-  }
-
-  async function save() {
-    if (saving || saved) return;
-    setSaving(true);
-    try {
-      await saveToGallery(full);
-      setSaved(true);
-      toast.show('Guardada en tu galería');
-    } catch (e) {
-      Alert.alert('No se pudo guardar', (e as Error).message || 'Inténtalo otra vez.');
-    } finally {
-      setSaving(false);
-    }
-  }
-
+  const alive = useRef(true);
+  const opening = useRef(0);
+  const broken = useRef(0);
   useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+
+  // Miniatura: solo cerca de la pantalla y sin bajar el original si no está permitido
+  useEffect(() => {
+    if (!isImage || locked || preview || !near || broken.current > 2) return;
     let live = true;
-    if (media.type === 'image' && !locked)
-      signedUrl(media.path, temporary)
-        .then((url) => {
-          if (live) setPreview(url);
-        })
-        .catch(() => {});
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    thumb(media, temporary, autoDownload(), () => isNear(media.path))
+      .then((uri) => {
+        if (live) setPreview(uri);
+      })
+      .catch(() => {
+        if (live && autoDownload() && tries < 4) retry = setTimeout(() => setTries(tries + 1), retryDelay(tries + 2));
+      });
     return () => {
       live = false;
+      clearTimeout(retry);
     };
-  }, [media.path, media.type, temporary, locked]);
+  }, [isImage, media, temporary, locked, preview, near, settings, tries]);
+  // Las notas de voz pesan poco: se adelantan si la descarga automática está permitida
   useEffect(() => {
-    if (locked) setFull('');
+    if (media.type !== 'voice' || temporary || locked || !near || !autoDownload()) return;
+    original(media.path, false, () => isNear(media.path)).catch(() => undefined);
+  }, [media, temporary, locked, near, settings]);
+  useEffect(() => {
+    if (!locked) return;
+    opening.current += 1;
+    setFull('');
+    setBusy(false);
   }, [locked]);
 
   async function show() {
+    opening.current += 1;
+    const turn = opening.current;
     setBusy(true);
     setFailed(false);
-    setSaved(false);
-    setShared(false);
     try {
-      setFull(await signedUrl(media.path, temporary));
-    } catch {
-      setFailed(true);
+      // El original solo se descarga aquí. Los videos se ven mientras se descargan
+      const streamed = media.type === 'video' || (temporary && !isImage);
+      const uri = streamed
+        ? peekOriginal(media.path, temporary) ?? (await streamUrl(media.path, temporary))
+        : await original(media.path, temporary);
+      if (!alive.current || turn !== opening.current) return;
+      setFull(uri);
+      if (isImage && !preview)
+        thumb(media, temporary, true)
+          .then((v) => alive.current && setPreview(v))
+          .catch(() => undefined);
+    } catch (e) {
+      if (alive.current && turn === opening.current) setFailed(!(e instanceof NotWanted));
     } finally {
-      setBusy(false);
+      if (alive.current && turn === opening.current) setBusy(false);
     }
   }
   if (locked) return null;
 
-  const isImage = media.type === 'image';
   return (
     <>
       <Pressable accessibilityLabel="Abrir adjunto" disabled={busy} onPress={show} style={{ marginVertical: 5 }}>
@@ -297,14 +294,22 @@ export function Attachment({ media, temporary }: { media: Media; temporary: bool
                 fadeDuration={150}
                 onLoad={() => setLoaded(true)}
                 onError={() => {
-                  signedCache.delete((temporary ? 't:' : 'p:') + media.path);
-                  setPreview('');
+                  // El sistema pudo vaciar la caché: se vuelve a pedir
+                  broken.current += 1;
+                  setLoaded(false);
+                  void forgetFiles(media.path.replace(/\.[^.]+$/, '')).then(() => alive.current && setPreview(''));
                 }}
                 style={{ position: 'absolute', width: '100%', height: '100%' }}
                 resizeMode="cover"
               />
             ) : null}
-            {!loaded ? <Ionicons name="image-outline" size={28} color="rgba(255,255,255,0.7)" /> : null}
+            {!loaded && !busy ? (
+              <Ionicons
+                name={!media.mini && !autoDownload() ? 'arrow-down-circle-outline' : 'image-outline'}
+                size={28}
+                color="rgba(255,255,255,0.7)"
+              />
+            ) : null}
           </View>
         ) : media.type === 'video' ? (
           <View style={{ width: 220, height: 150, borderRadius: 14, overflow: 'hidden', backgroundColor: '#111' }}>
@@ -362,85 +367,156 @@ export function Attachment({ media, temporary }: { media: Media; temporary: bool
           </View>
         ) : null}
       </Pressable>
-      {!!full && (
-        <Modal onRequestClose={() => setFull('')} animationType="fade" statusBarTranslucent>
-          <View style={{ flex: 1, backgroundColor: '#0B0F0F' }}>
-            <View style={{ flex: 1, justifyContent: 'center', paddingHorizontal: media.type === 'voice' ? 20 : 0 }}>
-              {media.type === 'voice' ? (
-                <Voice uri={full} />
-              ) : media.type === 'video' ? (
-                <Movie uri={full} />
-              ) : (
-                <ScrollView
-                  maximumZoomScale={5}
-                  minimumZoomScale={1}
-                  centerContent
-                  showsHorizontalScrollIndicator={false}
-                  showsVerticalScrollIndicator={false}
-                  contentContainerStyle={{ flexGrow: 1 }}
-                >
-                  <Image source={{ uri: full }} style={{ flex: 1 }} resizeMode="contain" />
-                </ScrollView>
-              )}
-            </View>
-
-            {/* Barra superior */}
-            <View
-              style={{ position: 'absolute', top: top + 8, left: 12, right: 12 }}
-              className="flex-row items-center justify-between"
-            >
-              <Pressable
-                accessibilityLabel="Cerrar"
-                hitSlop={10}
-                onPress={() => setFull('')}
-                className="h-11 w-11 items-center justify-center rounded-full"
-                style={{ backgroundColor: 'rgba(255,255,255,0.14)' }}
-              >
-                <Ionicons name="close" size={24} color="#FFFFFF" />
-              </Pressable>
-              <Text style={{ color: 'rgba(255,255,255,0.85)', fontSize: 15, fontWeight: '600' }}>
-                {media.type === 'video' ? 'Video' : media.type === 'voice' ? 'Nota de voz' : 'Foto'}
-              </Text>
-              <View style={{ width: 44 }} />
-            </View>
-
-            {/* Acciones de la foto */}
-            {isImage && !temporary ? (
-              <View
-                style={{ paddingBottom: bottom + 14, paddingTop: 14, backgroundColor: 'rgba(11,15,15,0.85)' }}
-                className="flex-row px-10"
-              >
-                <ViewerAction
-                  icon="download-outline"
-                  label={saved ? 'Guardada' : 'Guardar'}
-                  busy={saving}
-                  done={saved}
-                  run={save}
-                />
-                <ViewerAction
-                  icon="images-outline"
-                  label={shared ? 'En Fotos' : 'Compartir en Fotos'}
-                  busy={sharing}
-                  done={shared}
-                  run={() => {
-                    if (shared) return;
-                    Alert.alert(
-                      'Compartir en Fotos',
-                      'Se guardará una copia en la sección Fotos para los dos, aparte del chat.',
-                      [
-                        { text: 'Cancelar', style: 'cancel' },
-                        { text: 'Compartir', onPress: remember },
-                      ],
-                    );
-                  }}
-                />
-              </View>
-            ) : null}
-            {toast.view}
-          </View>
-        </Modal>
-      )}
+      {full ? <Viewer media={media} temporary={temporary} uri={full} close={() => setFull('')} /> : null}
     </>
+  );
+}
+
+// ─── Visor a pantalla completa ───────────────────────────────────────────────
+// Existe solo mientras está abierto: al cerrarlo se liberan el reproductor y la imagen original.
+
+function Viewer({
+  media,
+  temporary,
+  uri,
+  close,
+}: {
+  media: Media;
+  temporary: boolean;
+  uri: string;
+  close: () => void;
+}) {
+  const { userDoc } = useAuth();
+  const { couple, partner } = useCouple();
+  const { top, bottom } = useSafeAreaInsets();
+  const toast = useToast();
+  const [sharing, setSharing] = useState(false);
+  const [shared, setShared] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const isImage = media.type === 'image';
+
+  async function remember() {
+    if (!couple || !userDoc || !FS.cacheDirectory || sharing || temporary) return;
+    setSharing(true);
+    const localUri = FS.cacheDirectory + 'memory-' + Date.now() + '.jpg';
+    try {
+      await FS.copyAsync({ from: uri, to: localUri });
+      await uploadInstantPhoto({
+        sender: userDoc,
+        partner,
+        coupleId: couple.coupleId,
+        localUri,
+        caption: 'Del chat',
+      });
+      setShared(true);
+      toast.show('Compartida en Fotos');
+    } catch {
+      Alert.alert('No se pudo compartir', 'Revisa tu conexión e inténtalo otra vez.');
+    } finally {
+      setSharing(false);
+      void FS.deleteAsync(localUri, { idempotent: true }).catch(() => {});
+    }
+  }
+
+  async function save() {
+    if (saving || saved) return;
+    setSaving(true);
+    try {
+      await saveToGallery(uri);
+      setSaved(true);
+      toast.show('Guardada en tu galería');
+    } catch (e) {
+      Alert.alert('No se pudo guardar', (e as Error).message || 'Inténtalo otra vez.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Modal onRequestClose={close} animationType="fade" statusBarTranslucent>
+      <View style={{ flex: 1, backgroundColor: '#0B0F0F' }}>
+        <View style={{ flex: 1, justifyContent: 'center', paddingHorizontal: media.type === 'voice' ? 20 : 0 }}>
+          {media.type === 'voice' ? (
+            <Voice uri={uri} />
+          ) : media.type === 'video' ? (
+            <Movie
+              uri={uri}
+              onEnd={() => {
+                // Visto completo: se guarda para no gastar datos la próxima vez
+                if (!temporary && uri.startsWith('http') && autoDownload())
+                  original(media.path).catch(() => undefined);
+              }}
+            />
+          ) : (
+            <ScrollView
+              maximumZoomScale={5}
+              minimumZoomScale={1}
+              centerContent
+              showsHorizontalScrollIndicator={false}
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={{ flexGrow: 1 }}
+            >
+              <Image source={{ uri }} style={{ flex: 1 }} resizeMode="contain" />
+            </ScrollView>
+          )}
+        </View>
+
+        {/* Barra superior */}
+        <View
+          style={{ position: 'absolute', top: top + 8, left: 12, right: 12 }}
+          className="flex-row items-center justify-between"
+        >
+          <Pressable
+            accessibilityLabel="Cerrar"
+            hitSlop={10}
+            onPress={close}
+            className="h-11 w-11 items-center justify-center rounded-full"
+            style={{ backgroundColor: 'rgba(255,255,255,0.14)' }}
+          >
+            <Ionicons name="close" size={24} color="#FFFFFF" />
+          </Pressable>
+          <Text style={{ color: 'rgba(255,255,255,0.85)', fontSize: 15, fontWeight: '600' }}>
+            {media.type === 'video' ? 'Video' : media.type === 'voice' ? 'Nota de voz' : 'Foto'}
+          </Text>
+          <View style={{ width: 44 }} />
+        </View>
+
+        {/* Acciones de la foto */}
+        {isImage && !temporary ? (
+          <View
+            style={{ paddingBottom: bottom + 14, paddingTop: 14, backgroundColor: 'rgba(11,15,15,0.85)' }}
+            className="flex-row px-10"
+          >
+            <ViewerAction
+              icon="download-outline"
+              label={saved ? 'Guardada' : 'Guardar'}
+              busy={saving}
+              done={saved}
+              run={save}
+            />
+            <ViewerAction
+              icon="images-outline"
+              label={shared ? 'En Fotos' : 'Compartir en Fotos'}
+              busy={sharing}
+              done={shared}
+              run={() => {
+                if (shared) return;
+                Alert.alert(
+                  'Compartir en Fotos',
+                  'Se guardará una copia en la sección Fotos para los dos, aparte del chat.',
+                  [
+                    { text: 'Cancelar', style: 'cancel' },
+                    { text: 'Compartir', onPress: remember },
+                  ],
+                );
+              }}
+            />
+          </View>
+        ) : null}
+        {toast.view}
+      </View>
+    </Modal>
   );
 }
 

@@ -26,12 +26,12 @@ import {
   library,
   transparent,
   createSticker,
-  imageCache,
+  stickerFile,
   cachedSticker,
   forgetSticker,
 } from '../../services/stickers';
 
-type Catalog = { items: Map<string, Sticker>; resolve: ReturnType<typeof imageCache> };
+type Catalog = { items: Map<string, Sticker>; resolve: (path: string) => Promise<string> };
 export const StickerContext = createContext<Catalog | null>(null);
 const warn = (e: unknown) =>
   Alert.alert('Stickers', e instanceof Error ? e.message : 'No se pudo completar. Inténtalo de nuevo.');
@@ -102,7 +102,7 @@ export function useStickers(uid: string, couple: string, focused: boolean) {
       void supabase.removeChannel(channel);
     };
   }, [focused, couple, refresh]);
-  const resolve = useMemo(() => (focused ? imageCache() : async () => ''), [couple, uid, focused]);
+  const resolve = useMemo(() => (focused ? stickerFile : async () => ''), [couple, uid, focused]);
   const catalog = useMemo(
     () => ({ items: new Map([...builtins, ...custom].map((s) => [s.id, s])), resolve }),
     [custom, resolve],

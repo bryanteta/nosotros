@@ -3,6 +3,9 @@
  * tiempo real, paginación, reconexión, reacciones, favoritos, entregado/leído.
  */
 import { coalesce } from '../services/coalesce';
+import { retryDelay } from '../services/backoff';
+import { forgetMedia } from '../services/mediaFiles';
+import { onBackOnline } from '../services/network';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import {
@@ -22,12 +25,11 @@ import {
   setReaction,
   subscribeChat,
 } from '../services/chat';
-import { mergeMessages, newClientId, outboxToMessage, validateBody } from '../services/chatLogic';
+import { mergeMessages, mergeReactions, newClientId, outboxToMessage, validateBody } from '../services/chatLogic';
 import { loadCachedMessages, loadOutbox, saveCachedMessages, saveOutbox } from '../services/chatStorage';
 import type { ChatMessage, ChatOutboxItem, ChatReactionsMap, ChatReadState } from '../types/chat';
 import { CHAT_PAGE_SIZE } from '../types/chat';
 
-const RETRY_MS = 15_000;
 const MAX_AUTO_ATTEMPTS = 8;
 
 export type ChatConnection = 'connecting' | 'online' | 'offline';
@@ -57,6 +59,9 @@ export function useChat(params: { coupleId: string; uid: string; partnerId: stri
   const outboxLoaded = useRef(false);
   const lastSyncAt = useRef(0);
   const flushing = useRef(false);
+  const failures = useRef(0);
+  const retryTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const retryLater = useRef<() => void>(() => undefined);
 
   // ─── Carga inicial: primero la copia local, luego el servidor ─────────────
   useEffect(() => {
@@ -92,6 +97,7 @@ export function useChat(params: { coupleId: string; uid: string; partnerId: stri
   const addServer = useCallback((incoming: ChatMessage[]) => {
     if (!incoming.length) return;
     setServerMessages((prev) => mergeMessages(prev, incoming));
+    for (const m of incoming) if (m.deletedAt) forgetMedia(m.clientId);
     // Lo confirmado sale de la cola
     const confirmed = new Set(incoming.filter((m) => m.senderId === uid).map((m) => m.clientId));
     if (confirmed.size && outboxRef.current.some((o) => confirmed.has(o.clientId))) {
@@ -104,11 +110,7 @@ export function useChat(params: { coupleId: string; uid: string; partnerId: stri
       try {
         const map = await fetchReactions(coupleId, msgs.map((m) => m.id));
         if (!alive.current) return;
-        setReactions((prev) => {
-          const next = { ...prev };
-          for (const m of msgs) delete next[m.id];
-          return { ...next, ...map };
-        });
+        setReactions((prev) => mergeReactions(prev, msgs.map((m) => m.id), map));
       } catch (e) {
         console.warn('[Nosotros] reacciones:', (e as Error).message);
       }
@@ -148,6 +150,8 @@ export function useChat(params: { coupleId: string; uid: string; partnerId: stri
       }
       addServer(msgs);
       lastSyncAt.current = startedAt;
+      // Si aún queda algo por enviar, la espera sigue creciendo hasta que salga
+      if (!outboxRef.current.some((o) => !o.failed)) failures.current = 0;
       setConnection("online");
       setError(null);
       setLoadingInitial(false);
@@ -157,6 +161,7 @@ export function useChat(params: { coupleId: string; uid: string; partnerId: stri
       setLoadingInitial(false);
       setError(serverRef.current.length ? null : 'No se pudo cargar la conversación. Revisa tu conexión.');
       setConnection('offline');
+      retryLater.current();
     }
   }, [coupleId, uid, addServer, loadReactionsFor]);
 
@@ -174,6 +179,7 @@ export function useChat(params: { coupleId: string; uid: string; partnerId: stri
         try {
           const saved = await insertMessage(item);
           addServer([saved]);
+          failures.current = 0;
           setConnection('online');
         } catch (e) {
           const rejected = e instanceof ChatRejectedError;
@@ -187,6 +193,7 @@ export function useChat(params: { coupleId: string; uid: string; partnerId: stri
           );
           if (!rejected) {
             setConnection('offline');
+            retryLater.current();
             break; // sin red: los siguientes también fallarían
           }
         } finally {
@@ -223,17 +230,30 @@ export function useChat(params: { coupleId: string; uid: string; partnerId: stri
     return unsub;
   }, [coupleId, addServer, sync, flush]);
 
-  // Reintentos: al volver a la app y cada 15 s mientras haya algo pendiente
+  // Reintentos: solo si algo falló, cada vez más espaciados y nunca en segundo plano.
+  // Al volver a la app o recuperar la red se intenta enseguida y la espera empieza de nuevo.
   useEffect(() => {
+    const now = () => {
+      clearTimeout(retryTimer.current);
+      failures.current = 0;
+      void sync().then(flush);
+    };
+    retryLater.current = () => {
+      if (AppState.currentState !== 'active') return;
+      failures.current += 1;
+      clearTimeout(retryTimer.current);
+      retryTimer.current = setTimeout(() => void sync().then(flush), retryDelay(failures.current));
+    };
     const sub = AppState.addEventListener('change', (s) => {
-      if (s === 'active') void sync().then(flush);
+      if (s === 'active') now();
+      else clearTimeout(retryTimer.current);
     });
-    const t = setInterval(() => {
-      if (outboxRef.current.some((o) => !o.failed)) void flush();
-    }, RETRY_MS);
+    const offOnline = onBackOnline(() => AppState.currentState === 'active' && now());
     return () => {
       sub.remove();
-      clearInterval(t);
+      offOnline();
+      clearTimeout(retryTimer.current);
+      retryLater.current = () => undefined;
     };
   }, [sync, flush]);
 
@@ -274,7 +294,13 @@ export function useChat(params: { coupleId: string; uid: string; partnerId: stri
   useEffect(()=>{
     const deadline=serverMessages.reduce((soon,m)=>Math.min(soon,m.expiresAt??Infinity),Infinity);
     if(!Number.isFinite(deadline))return;
-    const prune=()=>setServerMessages(prev=>prev.filter(m=>!m.expiresAt||m.expiresAt>Date.now()));
+    const prune=()=>{
+      const now=Date.now();
+      const gone=serverRef.current.filter(m=>m.expiresAt&&m.expiresAt<=now);
+      if(!gone.length)return;
+      gone.forEach(m=>forgetMedia(m.clientId));
+      setServerMessages(prev=>prev.filter(m=>!m.expiresAt||m.expiresAt>now));
+    };
     const timer=setTimeout(prune,Math.min(2147483647,Math.max(0,deadline-Date.now())));
     const sub=AppState.addEventListener('change',state=>{if(state==='active')prune();});
     return ()=>{clearTimeout(timer);sub.remove();};
@@ -405,7 +431,9 @@ export function useChat(params: { coupleId: string; uid: string; partnerId: stri
 
   const removeForBoth = useCallback(async (id: string) => {
     await deleteForBoth(id);
-    setServerMessages((prev) => prev.map((m) => (m.id === id ? { ...m, body: null, deletedAt: Date.now() } : m)));
+    const gone = serverRef.current.find((m) => m.id === id);
+    if (gone) forgetMedia(gone.clientId);
+    setServerMessages((prev) => prev.map((m) => (m.id === id ? { ...m, body: null, media: undefined, deletedAt: Date.now() } : m)));
     setReactions((prev) => {
       const next = { ...prev };
       delete next[id];
@@ -418,6 +446,8 @@ export function useChat(params: { coupleId: string; uid: string; partnerId: stri
       setHidden((prev) => new Set(prev).add(id));
       try {
         await hideForMe(uid, id);
+        const gone = serverRef.current.find((m) => m.id === id);
+        if (gone) forgetMedia(gone.clientId);
       } catch (e) {
         setHidden((prev) => {
           const n = new Set(prev);

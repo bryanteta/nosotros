@@ -33,6 +33,7 @@ import { upload, type Media } from '../../services/chatMedia';
 import { WallpaperEditor } from './Wallpaper';
 import {wallpaper,type Wallpaper} from '../../services/chatStyle';
 import { clock, Voice, VideoCover } from './MediaView';
+import { PHOTO_PRESETS, useMediaSettings } from '../../services/mediaSettings';
 
 export const themes = [
   ['Original', '#367674'],
@@ -237,7 +238,8 @@ export function ChatTools(props: Props) {
   const [caption, setCaption] = useState('');
   const [once, setOnce] = useState(false);
   const [hours, setHours] = useState<number | null>(null);
-  const [hd, setHd] = useState(false);
+  const { quality } = useMediaSettings();
+  const [hd, setHd] = useState(quality === 'hd');
   const [progress, setProgress] = useState<number | null>(null);
   const uploading=progress===null?null:files[0]?.type;
   useEffect(()=>{
@@ -308,6 +310,7 @@ export function ChatTools(props: Props) {
         };
       });
       setFiles(selected);
+      setHd(quality === 'hd');
       setPanel('preview');
     } catch (e) {
       Alert.alert('Adjuntar', (e as Error).message);
@@ -321,12 +324,12 @@ export function ChatTools(props: Props) {
       for (const asset of files) {
         setProgress(0);
         let uri = asset.uri;
-        const width = hd ? 2560 : 1280;
+        const { width, compress } = PHOTO_PRESETS[hd ? 'hd' : quality === 'hd' ? 'standard' : quality];
         if (asset.type === 'image')
           uri = (
             await manipulateAsync(uri, (asset.width || 0) > width ? [{ resize: { width } }] : [], {
               format: SaveFormat.JPEG,
-              compress: hd ? 0.93 : 0.78,
+              compress,
             })
           ).uri;
         try {

@@ -4,6 +4,7 @@
   "private": true,
   "main": "index.ts",
   "scripts": {
+    "bench": "jest --runInBand --testMatch \"**/__bench__/*.bench.ts\"",
     "start": "expo start --dev-client",
     "android": "expo run:android",
     "ios": "expo run:ios",
@@ -38,6 +39,7 @@
     "expo-image-picker": "~17.0.11",
     "expo-local-authentication": "~17.0.9",
     "expo-media-library": "~18.2.1",
+    "expo-network": "~8.0.8",
     "expo-notifications": "~0.32.11",
     "expo-screen-capture": "~8.0.10",
     "expo-secure-store": "~15.0.8",

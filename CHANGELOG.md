@@ -1,5 +1,15 @@
 # Changelog
 
+## Rendimiento y almacenamiento · versionCode 6
+
+- Caché privada de fotos, audios, videos y stickers con límite de 150 MB y borrado de lo menos usado.
+- Las fotos nuevas llevan una miniatura ligera; la original se descarga al abrirla. Requiere la migración `20261224_007_miniatures.sql`; sin ella se usa el original, como antes.
+- La lista repinta solo lo que cambia y mantiene la posición si estás leyendo mensajes antiguos.
+- Un solo canal de cambios, reintentos progresivos y sin temporizadores de reintento en segundo plano.
+- Ajustes → Almacenamiento y datos. Distinguir WiFi de datos móviles necesita el APK nuevo (`expo-network`).
+- Los videos se pausan al salir de la app y el reproductor se libera al cerrar el visor.
+- Medidas en [RENDIMIENTO.md](RENDIMIENTO.md).
+
 ## Modo oscuro nuevo
 
 - Fondo casi negro azulado, tarjetas y bordes más fríos, Llegué en verde oscuro y Afuera en rojo oscuro con texto blanco, avatares con fondo degradado y resplandor tenue. El modo claro no cambia.
