@@ -16,7 +16,7 @@ const COOLDOWN_MS = 10_000;
 export function ArrivedHomeButton({ variant = 'card' }: { variant?: 'card' | 'compact' }) {
   const { userDoc } = useAuth();
   const { couple, partner } = useCouple();
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
   const lastSent = useRef(0);
@@ -54,14 +54,15 @@ export function ArrivedHomeButton({ variant = 'card' }: { variant?: 'card' | 'co
         disabled={sending}
         accessibilityRole="button"
         accessibilityLabel="Avisar que llegué a casa"
-        className="h-12 flex-row items-center rounded-lg border border-teal bg-teal-soft px-4 dark:bg-teal-soft-dark"
+        className="h-12 flex-row items-center rounded-lg border border-teal bg-teal-soft px-4 dark:border-arrived-line dark:bg-arrived-dark"
+        style={isDark ? { shadowColor: '#0B8F5A', shadowOpacity: 0.5, shadowRadius: 10, shadowOffset: { width: 0, height: 0 }, elevation: 6 } : undefined}
       >
         {sending ? (
-          <ActivityIndicator color={colors.teal} />
+          <ActivityIndicator color={isDark ? '#FFFFFF' : colors.teal} />
         ) : (
           <>
             <Text className="mr-1.5 text-base">{sent ? '✅' : '🏠'}</Text>
-            <Txt tone="teal" className="font-semibold">
+            <Txt tone={isDark ? 'white' : 'teal'} className="font-semibold">
               {sent ? '¡Avisado!' : 'Llegué'}
             </Txt>
           </>
@@ -76,9 +77,9 @@ export function ArrivedHomeButton({ variant = 'card' }: { variant?: 'card' | 'co
       disabled={sending}
       accessibilityRole="button"
       accessibilityLabel="Avisar que llegué a casa"
-      className="flex-row items-center rounded-xl border-2 border-teal bg-teal-soft p-4 dark:bg-teal-soft-dark"
+      className="flex-row items-center rounded-xl border-2 border-teal bg-teal-soft p-4 dark:border-arrived-line dark:bg-teal-soft-dark"
     >
-      <View className="h-12 w-12 items-center justify-center rounded-full bg-teal">
+      <View className="h-12 w-12 items-center justify-center rounded-full bg-teal dark:bg-teal-fill">
         {sending ? <ActivityIndicator color="#FFFFFF" /> : <Text className="text-2xl">{sent ? '✅' : '🏠'}</Text>}
       </View>
       <View className="ml-3 flex-1">

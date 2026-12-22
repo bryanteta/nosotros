@@ -33,8 +33,8 @@ const VARIANT_CLASS: Record<TxtVariant, string> = {
 const TONE_CLASS: Record<TxtTone, string> = {
   default: 'text-ink dark:text-ink-dark',
   muted: 'text-muted dark:text-muted-dark',
-  teal: 'text-teal-deep dark:text-teal',
-  coral: 'text-coral',
+  teal: 'text-teal-deep dark:text-teal-dark',
+  coral: 'text-coral dark:text-coral-dark',
   white: 'text-white',
 };
 
@@ -106,9 +106,9 @@ export function Screen({
 type ButtonVariant = 'primary' | 'secondary' | 'outline' | 'ghost' | 'danger';
 
 const BUTTON_CLASS: Record<ButtonVariant, string> = {
-  primary: 'bg-teal border border-teal',
+  primary: 'bg-teal border border-teal dark:bg-teal-fill dark:border-teal-fill',
   secondary: 'bg-teal-soft border border-teal-soft dark:bg-teal-soft-dark dark:border-teal-soft-dark',
-  outline: 'bg-card border border-line dark:bg-card-dark dark:border-line-dark',
+  outline: 'bg-card border border-line dark:bg-raised-dark dark:border-raised-line',
   ghost: 'bg-transparent border border-transparent',
   danger: 'bg-coral-soft border border-coral-soft dark:bg-coral-soft-dark dark:border-coral-soft-dark',
 };

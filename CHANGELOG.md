@@ -1,5 +1,11 @@
 # Changelog
 
+## Modo oscuro nuevo
+
+- Fondo casi negro azulado, tarjetas y bordes más fríos, Llegué en verde oscuro y Afuera en rojo oscuro con texto blanco, avatares con fondo degradado y resplandor tenue. El modo claro no cambia.
+- Corregido: íconos y textos blancos sobre verde claro en el chat y los stickers en modo oscuro.
+- `scripts/build-apk.js` regenera siempre la fecha del paquete; antes un APK nuevo podía abrir una actualización OTA anterior en lugar de su propio código.
+
 ## 1.4.0 · versionCode 5
 
 - Incluye en el binario: capturas compartidas, stickers, chat más fluido, visor de fotos, presencia opcional, lectura por visibilidad y sincronización paginada.

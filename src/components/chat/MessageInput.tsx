@@ -93,7 +93,7 @@ export const MessageInput = forwardRef<TextInput, Props>(function MessageInput(
             accessibilityRole="button"
             accessibilityLabel="Grabar nota de voz"
             className="ml-2 h-11 w-11 items-center justify-center rounded-full"
-            style={{ backgroundColor: colors.tealDeep }}
+            style={{ backgroundColor: colors.fill }}
           >
             <Ionicons name="mic" size={21} color={colors.paper} />
           </Pressable>

@@ -15,7 +15,7 @@ import { Txt } from './ui';
  */
 export function OutsideButton({ variant = 'card' }: { variant?: 'card' | 'compact' }) {
   const { partner, outside, startOutside, cancelOutside } = useCouple();
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
   const name = firstName(partner?.displayName);
 
   // Si su teléfono no puede recibir la alarma, que se note (no solo un texto pequeño)
@@ -95,14 +95,15 @@ export function OutsideButton({ variant = 'card' }: { variant?: 'card' | 'compac
         onPress={onPress}
         accessibilityRole="button"
         accessibilityLabel={label}
-        className="h-12 flex-row items-center rounded-lg border border-coral bg-coral-soft dark:bg-coral-soft-dark px-4"
+        className="h-12 flex-row items-center rounded-lg border border-coral bg-coral-soft px-4 dark:border-outside-line dark:bg-outside-dark"
+        style={isDark ? { shadowColor: '#D23A3A', shadowOpacity: 0.5, shadowRadius: 10, shadowOffset: { width: 0, height: 0 }, elevation: 6 } : undefined}
       >
         {status === 'sending' ? (
-          <ActivityIndicator color={colors.coral} />
+          <ActivityIndicator color={isDark ? '#FFFFFF' : colors.coral} />
         ) : (
           <>
             <Text className="mr-1.5 text-base">{status === 'answered' ? '🏃' : active ? '🔔' : '🚪'}</Text>
-            <Txt tone="coral" className="font-semibold">
+            <Txt tone={isDark ? 'white' : 'coral'} className="font-semibold">
               {status === 'answered' ? '¡Ya viene!' : active ? `Sonando ${outside!.attempts}/${OUTSIDE_MAX_ATTEMPTS}` : 'Afuera'}
             </Txt>
           </>
@@ -112,7 +113,7 @@ export function OutsideButton({ variant = 'card' }: { variant?: 'card' | 'compac
   }
 
   return (
-    <View className="rounded-xl border-2 border-coral bg-coral-soft dark:bg-coral-soft-dark p-4">
+    <View className="rounded-xl border-2 border-coral dark:border-outside-line bg-coral-soft dark:bg-coral-soft-dark p-4">
       <Pressable
         onPress={onPress}
         accessibilityRole="button"

@@ -122,6 +122,10 @@ try {
   execFileSync(
     path.join(buildAndroid, isWin ? 'gradlew.bat' : 'gradlew'),
     [
+      // Fecha e id del paquete nuevos en cada APK. Si Gradle reutiliza los anteriores, la app
+      // cree que una actualización OTA vieja es más reciente y la abre en lugar del APK.
+      ':app:createReleaseUpdatesResources',
+      '--rerun',
       'assembleRelease',
       // Solo procesadores de teléfonos reales: compila mucho más rápido
       '-PreactNativeArchitectures=arm64-v8a,armeabi-v7a',

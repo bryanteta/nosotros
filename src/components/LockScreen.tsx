@@ -16,7 +16,7 @@ interface Props {
 
 /** Pantalla que tapa la app mientras está bloqueada. No muestra nada privado. */
 export function LockScreen({ capability, busy, error, promptNonce, onUnlock }: Props) {
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
   const insets = useSafeAreaInsets();
   const unlockRef = useRef(onUnlock);
   unlockRef.current = onUnlock;
@@ -103,7 +103,7 @@ export function LockScreen({ capability, busy, error, promptNonce, onUnlock }: P
           borderRadius: 27,
           alignItems: 'center',
           justifyContent: 'center',
-          backgroundColor: colors.teal,
+          backgroundColor: isDark ? colors.fill : colors.teal,
           opacity: busy ? 0.6 : 1,
         }}
       >

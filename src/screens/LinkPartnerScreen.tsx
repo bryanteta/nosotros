@@ -74,7 +74,7 @@ export default function LinkPartnerScreen() {
           <CodeActions code={pendingCode} />
         </View>
         <View className="mt-3 flex-row items-center">
-          <View className="mr-2 h-2 w-2 rounded-full bg-teal" />
+          <View className="mr-2 h-2 w-2 rounded-full bg-teal dark:bg-teal-dark" />
           <Txt variant="caption" tone="muted">
             Esperando a que tu pareja lo ingrese…
           </Txt>

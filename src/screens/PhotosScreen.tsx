@@ -348,9 +348,9 @@ export default function PhotosScreen() {
             onPress={takePicture}
             disabled={!permission?.granted || taking}
             accessibilityLabel="Tomar foto"
-            className="h-20 w-20 items-center justify-center rounded-full border-4 border-teal active:opacity-80"
+            className="h-20 w-20 items-center justify-center rounded-full border-4 border-teal dark:border-teal-fill active:opacity-80"
           >
-            <View className="h-16 w-16 items-center justify-center rounded-full bg-teal">
+            <View className="h-16 w-16 items-center justify-center rounded-full bg-teal dark:bg-teal-fill">
               {taking ? <ActivityIndicator color="#FFFFFF" /> : null}
             </View>
           </Pressable>

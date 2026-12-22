@@ -198,7 +198,7 @@ export default function PokesScreen() {
           onPress={() => send('custom', 'custom', custom)}
           disabled={!custom.trim() || !!sending}
           accessibilityLabel="Enviar mensaje"
-          className={`h-12 w-12 items-center justify-center rounded-full bg-teal ${!custom.trim() ? 'opacity-40' : 'active:opacity-80'}`}
+          className={`h-12 w-12 items-center justify-center rounded-full bg-teal dark:bg-teal-fill ${!custom.trim() ? 'opacity-40' : 'active:opacity-80'}`}
         >
           {sending === 'custom' ? <ActivityIndicator color="#FFFFFF" /> : <Ionicons name="send" size={20} color="#FFFFFF" />}
         </PressableScale>

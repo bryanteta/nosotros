@@ -3,6 +3,7 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { Image, Pressable, Text, View } from 'react-native';
+import Svg, { Circle, Defs, RadialGradient, Stop } from 'react-native-svg';
 import Animated, {
   Easing,
   useAnimatedStyle,
@@ -100,12 +101,31 @@ function Ripple({ onDone, color }: { onDone: () => void; color: string }) {
   );
 }
 
+const HALO = AVATAR_SIZE + 140;
+
+/** Resplandor verde muy tenue detrás del avatar (modo oscuro) */
+function Halo() {
+  return (
+    <View pointerEvents="none" style={{ position: 'absolute', width: HALO, height: HALO }}>
+      <Svg width={HALO} height={HALO}>
+        <Defs>
+          <RadialGradient id="halo" cx="50%" cy="50%" r="50%">
+            <Stop offset="0.6" stopColor="#0E5A3C" stopOpacity={0.14} />
+            <Stop offset="1" stopColor="#0E5A3C" stopOpacity={0} />
+          </RadialGradient>
+        </Defs>
+        <Circle cx={HALO / 2} cy={HALO / 2} r={HALO / 2} fill="url(#halo)" />
+      </Svg>
+    </View>
+  );
+}
+
 export default function HomeScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const { userDoc } = useAuth();
   const { couple, partner, upcomingEvents } = useCouple();
   const nextEvent = upcomingEvents[0] ?? null;
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
   const now = useNow(30_000);
   const chatUnread = useChatUnread();
 
@@ -180,7 +200,7 @@ export default function HomeScreen() {
           >
             <Ionicons name="chatbubble-ellipses-outline" size={21} color={colors.ink} />
             {chatUnread ? (
-              <View className="absolute -right-1 -top-1 min-w-[19px] items-center rounded-full border-2 border-paper bg-coral px-1 dark:border-paper-dark">
+              <View className="absolute -right-1 -top-1 min-w-[19px] items-center rounded-full border-2 border-paper bg-coral px-1 dark:border-paper-dark dark:bg-coral-dark">
                 <Text style={{ color: '#FFFFFF', fontSize: 10.5, fontWeight: '700' }}>{chatUnread > 99 ? '99+' : chatUnread}</Text>
               </View>
             ) : null}
@@ -213,6 +233,7 @@ export default function HomeScreen() {
         </Animated.View>
 
         <Animated.View entering={enterUp(1)} className="items-center justify-center">
+          {isDark ? <Halo /> : null}
           {ripples.map((id) => (
             <Ripple key={id} color={colors.teal} onDone={() => removeRipple(id)} />
           ))}
@@ -226,8 +247,8 @@ export default function HomeScreen() {
                   padding: 14,
                   borderRadius: 999,
                   borderWidth: 3,
-                  borderColor: `${colors.teal}66`,
-                  backgroundColor: colors.tealSoft,
+                  borderColor: colors.ring,
+                  backgroundColor: colors.ringInner,
                 },
                 avatarStyle,
               ]}

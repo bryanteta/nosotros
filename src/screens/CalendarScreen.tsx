@@ -65,7 +65,7 @@ function EventRow({
 export default function CalendarScreen() {
   const { userDoc } = useAuth();
   const { couple, partner } = useCouple();
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
   const todayISO = toISODate(new Date());
 
   const [month, setMonth] = useState(() => startOfMonth(new Date()));
@@ -264,7 +264,7 @@ export default function CalendarScreen() {
                   <View
                     className="h-8 w-8 items-center justify-center rounded-full"
                     style={{
-                      backgroundColor: isSelected ? colors.teal : 'transparent',
+                      backgroundColor: isSelected ? (isDark ? colors.fill : colors.teal) : 'transparent',
                       borderWidth: isToday && !isSelected ? 1.5 : 0,
                       borderColor: colors.teal,
                     }}
@@ -335,7 +335,7 @@ export default function CalendarScreen() {
         }}
         accessibilityRole="button"
         accessibilityLabel="Agregar registro"
-        className="absolute right-5 h-14 w-14 items-center justify-center rounded-full bg-teal active:opacity-80"
+        className="absolute right-5 h-14 w-14 items-center justify-center rounded-full bg-teal dark:bg-teal-fill active:opacity-80"
         style={{
           bottom: 20,
           shadowColor: colors.teal,

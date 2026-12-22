@@ -897,7 +897,7 @@ export function ChatTools(props: Props) {
             )}
             {progress !== null && (
               <View className="my-2 h-2 overflow-hidden rounded-full bg-line dark:bg-line-dark">
-                <View className="h-2 rounded-full bg-teal" style={{ width: `${progress}%` }} />
+                <View className="h-2 rounded-full bg-teal dark:bg-teal-dark" style={{ width: `${progress}%` }} />
               </View>
             )}
             <View className="mt-2 flex-row">
@@ -1041,7 +1041,7 @@ function Recorder({ ready, cancel, quick, signal }: { signal:Signal;quick:boolea
           }}
         >
           <View
-            className="items-center justify-center rounded-full bg-teal"
+            className="items-center justify-center rounded-full bg-teal dark:bg-teal-fill"
             style={{ width: 84, height: 84, elevation: 4 }}
           >
             <Ionicons name="mic" size={38} color="#FFFFFF" />

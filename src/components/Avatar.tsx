@@ -1,6 +1,7 @@
 import React from 'react';
-import Svg, { Circle, ClipPath, Defs, Ellipse, G, Path, Rect, Text as SvgText } from 'react-native-svg';
+import Svg, { Circle, ClipPath, Defs, Ellipse, G, Path, RadialGradient, Rect, Stop, Text as SvgText } from 'react-native-svg';
 import { type AvatarDef, getAvatar } from '../constants/avatars';
+import { useTheme } from '../context/ThemeContext';
 import type { MoodKey } from '../types';
 
 const INK = '#3A2A25';
@@ -266,21 +267,30 @@ export function AvatarFace({
   avatarId,
   mood = 'happy',
   size = 120,
+  light = false,
 }: {
   avatarId?: string | null;
   mood?: MoodKey;
   size?: number;
+  /** Fondo claro siempre (stickers) */
+  light?: boolean;
 }) {
+  const { isDark } = useTheme();
   const a = getAvatar(avatarId);
+  const night = isDark && !light;
   return (
     <Svg width={size} height={size} viewBox="0 0 200 200">
       <Defs>
         <ClipPath id="avatarClip">
           <Circle cx={100} cy={100} r={100} />
         </ClipPath>
+        <RadialGradient id="avatarNight" cx="50%" cy="42%" r="60%">
+          <Stop offset="0" stopColor={a.bgDark[0]} />
+          <Stop offset="1" stopColor={a.bgDark[1]} />
+        </RadialGradient>
       </Defs>
       <G clipPath="url(#avatarClip)">
-        <Rect width={200} height={200} fill={a.bg} />
+        <Rect width={200} height={200} fill={night ? 'url(#avatarNight)' : a.bg} />
         <HairBack a={a} />
         <Path d="M36 212 C36 166 66 150 100 150 C134 150 164 166 164 212 Z" fill={a.shirt} />
         <Rect x={87} y={128} width={26} height={28} rx={10} fill={a.skin} />

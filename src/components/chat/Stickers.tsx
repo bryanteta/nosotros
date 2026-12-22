@@ -203,7 +203,7 @@ function ArtBase({ s, size, preview, play = false }: { s: Sticker; size: number;
         )
       ) : s.avatar ? (
         <>
-          <AvatarFace avatarId={s.avatar} mood={s.mood} size={side} />
+          <AvatarFace light avatarId={s.avatar} mood={s.mood} size={side} />
           <Text style={{ position: 'absolute', right: 0, top: 0, fontSize: size * 0.29 }}>{s.emoji}</Text>
         </>
       ) : (
@@ -270,7 +270,7 @@ function Chip({ name, on, action }: { name: string; on?: boolean; action: () => 
         paddingVertical: 10,
         borderRadius: 20,
         marginRight: 6,
-        backgroundColor: on ? colors.tealDeep : colors.paper,
+        backgroundColor: on ? colors.fill : colors.paper,
       }}
     >
       <Text style={{ fontWeight: '700', color: on ? 'white' : colors.ink }}>{name}</Text>

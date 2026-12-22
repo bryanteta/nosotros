@@ -56,7 +56,7 @@ function TabItem({
         <Ionicons name={focused ? cfg.active : cfg.icon} size={23} color={focused ? colors.teal : colors.muted} />
         {badge > 0 ? (
           <View
-            className="absolute -right-2.5 -top-1.5 h-[18px] min-w-[18px] items-center justify-center rounded-full border-2 border-card px-1 dark:border-card-dark"
+            className="absolute -right-2.5 -top-1.5 h-[18px] min-w-[18px] items-center justify-center rounded-full border-2 border-card px-1 dark:border-bar-dark"
             style={{ backgroundColor: colors.coral }}
           >
             <Text className="text-[10px] font-bold text-white">{badge > 9 ? '9+' : badge}</Text>
@@ -76,13 +76,13 @@ function TabItem({
 
 export function TabBar({ state, navigation }: BottomTabBarProps) {
   const insets = useSafeAreaInsets();
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
   const { unreadPokes, unreadPhotos } = useCouple();
   const badges: Partial<Record<keyof MainTabParamList, number>> = { Pokes: unreadPokes, Photos: unreadPhotos };
 
   return (
     <View
-      className="flex-row border-t border-line bg-card px-1 pt-2 dark:border-line-dark dark:bg-card-dark"
+      className="flex-row border-t border-line bg-card px-1 pt-2 dark:border-line-dark dark:bg-bar-dark"
       style={{ paddingBottom: Math.max(insets.bottom, 10) }}
     >
       {state.routes.map((route, index) => {
@@ -107,9 +107,9 @@ export function TabBar({ state, navigation }: BottomTabBarProps) {
               style={{ marginTop: -22 }}
             >
               <View
-                className="h-14 w-14 items-center justify-center rounded-full border-4 border-card dark:border-card-dark"
+                className="h-14 w-14 items-center justify-center rounded-full border-4 border-card dark:border-bar-dark"
                 style={{
-                  backgroundColor: focused ? colors.teal : colors.tealSoft,
+                  backgroundColor: focused ? (isDark ? colors.fill : colors.teal) : colors.tealSoft,
                   shadowColor: colors.teal,
                   shadowOpacity: 0.35,
                   shadowRadius: 10,

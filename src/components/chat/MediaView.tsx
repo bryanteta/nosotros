@@ -74,7 +74,7 @@ export function Voice({ uri }: { uri: string }) {
           if (state.currentTime >= state.duration - 0.05) await player.seekTo(0);
           player.play();
         }}
-        className="h-11 w-11 items-center justify-center rounded-full bg-teal"
+        className="h-11 w-11 items-center justify-center rounded-full bg-teal dark:bg-teal-fill"
       >
         {state.isLoaded ? (
           <Ionicons
@@ -337,7 +337,7 @@ export function Attachment({ media, temporary }: { media: Media; temporary: bool
             className="flex-row items-center rounded-2xl bg-card px-3 py-2.5 dark:bg-card-dark"
             style={{ minWidth: 190 }}
           >
-            <View className="h-9 w-9 items-center justify-center rounded-full bg-teal">
+            <View className="h-9 w-9 items-center justify-center rounded-full bg-teal dark:bg-teal-fill">
               <Ionicons name="play" size={18} color="#FFFFFF" style={{ marginLeft: 2 }} />
             </View>
             <View className="ml-3">

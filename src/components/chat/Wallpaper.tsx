@@ -93,7 +93,7 @@ function Slider({
               width: 20,
               height: 20,
               borderRadius: 10,
-              backgroundColor: colors.tealDeep,
+              backgroundColor: colors.fill,
               borderColor: colors.card,
               borderWidth: 2,
             }}
