@@ -11,6 +11,7 @@ import { ThemeProvider } from "./src/context/ThemeContext";
 import { AppLockProvider } from "./src/context/AppLockContext";
 import { AuthProvider } from "./src/context/AuthContext";
 import { CoupleProvider } from "./src/context/CoupleContext";
+import { StatusProvider } from "./src/context/StatusContext";
 import { ChatUnreadProvider } from "./src/hooks/useChatUnread";
 import RootNavigator from "./src/navigation/RootNavigator";
 import { ActivityToast, PokeToast } from "./src/components/PokeToast";
@@ -33,12 +34,12 @@ export default function App() {
           <AppLockProvider>
             <AuthProvider>
               <CoupleProvider>
-                <PresenceProvider><ChatUnreadProvider>
+                <PresenceProvider><StatusProvider><ChatUnreadProvider>
                   <RootNavigator />
                   <PokeToast />
                   <ActivityToast />
                   <OutsideAlert />
-                </ChatUnreadProvider></PresenceProvider>
+                </ChatUnreadProvider></StatusProvider></PresenceProvider>
               </CoupleProvider>
             </AuthProvider>
           </AppLockProvider>

@@ -2,7 +2,7 @@ import { usePresence } from '../../context/PresenceContext';
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, Switch, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
-import { fetchPreferences, savePreferences, saveShareReceipts } from '../../services/chat';
+import { fetchPreferences, savePreferences, saveShareReceipts, saveStatusNotify } from '../../services/chat';
 import { changeVoice, useVoiceSettings } from '../../services/voiceSettings';
 import { type ChatPreferences, DEFAULT_CHAT_PREFERENCES } from '../../types/chat';
 import { BottomSheet } from '../BottomSheet';
@@ -58,6 +58,15 @@ export function ChatSettingsSheet({ visible, uid, onClose }: { visible: boolean;
     setError(null);
     saveShareReceipts(uid, share).catch(() => {
       setPrefs((p) => ({ ...p, shareReceipts: !share }));
+      setError('No se guardó el cambio. Revisa tu conexión.');
+    });
+  };
+
+  const statusNotify = (on: boolean) => {
+    setPrefs((p) => ({ ...p, statusNotify: on }));
+    setError(null);
+    saveStatusNotify(uid, on).catch(() => {
+      setPrefs((p) => ({ ...p, statusNotify: !on }));
       setError('No se guardó el cambio. Revisa tu conexión.');
     });
   };
@@ -132,6 +141,13 @@ export function ChatSettingsSheet({ visible, uid, onClose }: { visible: boolean;
             Avisos
           </Txt>
           {row('Notificaciones', 'Avisarme cuando llegue un mensaje', prefs.notify, (v) => update({ notify: v }))}
+          {row(
+            'Estados de tu pareja',
+            'Avisarme cuando comparta cómo está. Respeta el silencio y la privacidad de tus notificaciones.',
+            known && prefs.statusNotify,
+            statusNotify,
+            !known,
+          )}
           {row(
             'Mostrar el mensaje',
             prefs.showPreview ? 'Se verá el texto en la notificación' : 'Solo dirá "Tu pareja te ha enviado un mensaje 💬"',

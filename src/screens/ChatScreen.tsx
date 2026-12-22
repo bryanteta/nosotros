@@ -2,7 +2,7 @@ import {openRoom} from '../services/roomLifetime';
 import { StickerContext, StickerPicker, useStickers } from '../components/chat/Stickers';
 import { canMakeSticker } from '../services/stickerLogic';
 import { Ionicons } from '@expo/vector-icons';
-import { useIsFocused, useNavigation } from '@react-navigation/native';
+import { type RouteProp, useIsFocused, useNavigation, useRoute } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import * as Clipboard from 'expo-clipboard';
 import * as Notifications from 'expo-notifications';
@@ -26,6 +26,9 @@ import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AvatarFace } from '../components/Avatar';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { PartnerSheet, StatusBadge } from '../components/PartnerSheet';
+import { StatusSheet } from '../components/StatusSheet';
+import { useStatus } from '../context/StatusContext';
 import {Chispa} from '../components/chat/Chispa';
 import type {Spark} from '../services/chispa';
 import {Backdrop} from '../components/chat/Wallpaper';
@@ -110,11 +113,14 @@ function ChatView({
   // Por clientId: el id cambia cuando un mensaje pendiente se confirma
   const [infoFor, setInfoFor] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const { partner: partnerStatus } = useStatus();
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [statusOpen, setStatusOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [panelOpen,setPanelOpen]=useState(false);
   const { locked } = useAppLock();
-  const canRead=focused&&!menuOpen&&!selected&&!searchOpen&&!settingsOpen&&!shelf.visible&&!panelOpen;
+  const canRead=focused&&!menuOpen&&!selected&&!searchOpen&&!settingsOpen&&!profileOpen&&!statusOpen&&!shelf.visible&&!panelOpen;
   const [readThrough,read]=useState(0);
   const visible=useRef(0);
   const viewing=useRef(canRead);
@@ -140,6 +146,15 @@ function ChatView({
     return ()=>clearTimeout(t);
   },[canRead]);
   useCaptureGuard('chat');
+  // Pedido desde el estado "Modo Chispa"
+  const route = useRoute<RouteProp<RootStackParamList, 'Chat'>>();
+  const askedSpark = !!route.params?.chispa;
+  const sparkDone = useCallback(() => navigation.setParams({ chispa: undefined }), [navigation]);
+  useEffect(() => {
+    if (!askedSpark || !focused || presence.chatVisible) return;
+    sparkDone();
+    Alert.alert('Chispa está desactivada', 'Actívala en ⋮ → Privacidad y avisos → Aquí contigo.');
+  }, [askedSpark, focused, presence.chatVisible, sparkDone]);
   const prefKey = 'nosotros.chat.style.' + uid + '.' + coupleId;
   const [pin,setPin]=useState('');
   const [wallpaper,setWallpaper]=useState<Wallpaper>();
@@ -653,12 +668,19 @@ function ChatView({
         <Pressable onPress={() => navigation.goBack()} hitSlop={8} accessibilityLabel="Volver" className="h-10 w-10 items-center justify-center rounded-full active:opacity-60">
           <Ionicons name="chevron-back" size={26} color={colors.ink} />
         </Pressable>
-        <View className="mr-3 h-10 w-10">
+        <Pressable
+          onPress={() => { Keyboard.dismiss(); setProfileOpen(true); }}
+          hitSlop={6}
+          accessibilityRole="button"
+          accessibilityLabel={partnerStatus ? `Estado de ${partnerName}: ${partnerStatus.text}. Ver completo` : `Perfil de ${partnerName}`}
+          className="mr-3 h-10 w-10 active:opacity-70"
+        >
           <View className="h-10 w-10 overflow-hidden rounded-full bg-teal-soft dark:bg-teal-soft-dark">
             <AvatarFace avatarId={partner?.avatarId} mood={partner?.currentMood} size={40} />
           </View>
           <OnlineDot on={status.dot} />
-        </View>
+          {partnerStatus ? <StatusBadge emoji={partnerStatus.emoji} /> : null}
+        </Pressable>
         <View className="flex-1">
           <View className="h-6 flex-row items-center">
             <Txt style={{ flexShrink: 1 }} className="text-[17px] font-semibold" numberOfLines={1}>
@@ -668,7 +690,7 @@ function ChatView({
           </View>
           <StatusLine state={status} />
         </View>
-        {focused&&presence.chatVisible&&<Chispa room={room} peer={spark} here={partnerHere} onOpen={setPlaying}/>}
+        {focused&&presence.chatVisible&&<Chispa room={room} peer={spark} here={partnerHere} onOpen={setPlaying} asked={askedSpark} onAsked={sparkDone}/>}
         <Pressable onPress={() => { setSearchFavorites(false); setSearchOpen(true); }} hitSlop={6} accessibilityLabel="Buscar en el chat" className="h-10 w-10 items-center justify-center rounded-full active:opacity-60">
           <Ionicons name="search" size={21} color={colors.ink} />
         </Pressable>
@@ -834,6 +856,7 @@ function ChatView({
         {[
           { label: 'Buscar en el chat', icon: 'search' as const, run: () => { setSearchFavorites(false); setSearchOpen(true); } },
           { label: 'Mensajes favoritos', icon: 'star-outline' as const, run: () => { setSearchFavorites(true); setSearchOpen(true); } },
+          { label: 'Mi estado', icon: 'happy-outline' as const, run: () => setStatusOpen(true) },
           { label: 'Privacidad y avisos', icon: 'notifications-outline' as const, run: () => setSettingsOpen(true) },
         ].map((o) => (
           <Pressable
@@ -867,6 +890,8 @@ function ChatView({
           setTimeout(() => void jumpTo(m.id), 300);
         }}
       />
+      <PartnerSheet visible={profileOpen} name={partnerName} onClose={() => setProfileOpen(false)} />
+      <StatusSheet visible={statusOpen} onClose={() => setStatusOpen(false)} />
       <ChatSettingsSheet visible={settingsOpen} uid={uid} onClose={() => setSettingsOpen(false)} />
     </View>
       {focused && shelf.visible && <StickerPicker shelf={shelf} send={id=>{

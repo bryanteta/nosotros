@@ -20,11 +20,14 @@ import { AvatarFace } from '../components/Avatar';
 import { NotificationPrompt } from '../components/NotificationPrompt';
 import { DaysCounterModal } from '../components/DaysCounterModal';
 import { MoodSheet } from '../components/MoodSheet';
+import { PartnerSheet, StatusPill } from '../components/PartnerSheet';
+import { StatusSheet } from '../components/StatusSheet';
 import { Button, Screen, Txt } from '../components/ui';
 import { AVATAR_TAP_MESSAGE } from '../constants/pokes';
 import { getMood } from '../constants/moods';
 import { useAuth } from '../context/AuthContext';
 import { useCouple } from '../context/CoupleContext';
+import { useStatus } from '../context/StatusContext';
 import { useTheme } from '../context/ThemeContext';
 import { useChatUnread } from '../hooks/useChatUnread';
 import type { RootStackParamList } from '../navigation/types';
@@ -131,6 +134,9 @@ export default function HomeScreen() {
 
   const [counterOpen, setCounterOpen] = useState(false);
   const [moodOpen, setMoodOpen] = useState(false);
+  const { mine, partner: partnerStatus } = useStatus();
+  const [statusOpen, setStatusOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
   const [hearts, setHearts] = useState<number[]>([]);
   const lastPoke = useRef(0);
   const heartId = useRef(0);
@@ -259,9 +265,14 @@ export default function HomeScreen() {
             </Animated.View>
           </Pressable>
         </Animated.View>
-        <Txt variant="caption" tone="muted" className="mt-3">
-          Toca para enviarle un toque
-        </Txt>
+        {/* El estado ocupa el sitio de la ayuda: la pantalla no se mueve */}
+        {partnerStatus ? (
+          <StatusPill onPress={() => setProfileOpen(true)} />
+        ) : (
+          <Txt variant="caption" tone="muted" className="mt-3">
+            Toca para enviarle un toque
+          </Txt>
+        )}
 
         {/* Burbuja de estado */}
         <Animated.View entering={enterUp(2)} className="mt-6 w-full items-center">
@@ -314,11 +325,21 @@ export default function HomeScreen() {
         <View className="w-2" />
         <OutsideButton variant="compact" />
       </View>
-      <View className="px-5 pb-4">
-        <Button title="Actualizar mi mood" icon="add-circle-outline" variant="outline" onPress={() => setMoodOpen(true)} />
+      <View className="flex-row px-5 pb-4">
+        <Button title="Mi mood" icon="add-circle-outline" variant="outline" className="flex-1" onPress={() => setMoodOpen(true)} />
+        <View className="w-2" />
+        <Button
+          title={mine ? `${mine.emoji} ${mine.hidden ? 'Oculto' : 'Mi estado'}` : 'Mi estado'}
+          icon={mine ? undefined : 'time-outline'}
+          variant="outline"
+          className="flex-1"
+          onPress={() => setStatusOpen(true)}
+        />
       </View>
 
       <DaysCounterModal visible={counterOpen} onClose={() => setCounterOpen(false)} since={since} now={now} />
+      <StatusSheet visible={statusOpen} onClose={() => setStatusOpen(false)} />
+      <PartnerSheet visible={profileOpen} onClose={() => setProfileOpen(false)} />
       <MoodSheet visible={moodOpen} onClose={() => setMoodOpen(false)} />
     </Screen>
   );

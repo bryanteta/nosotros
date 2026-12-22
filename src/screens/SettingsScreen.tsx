@@ -9,6 +9,7 @@ import { AvatarPicker } from '../components/AvatarPicker';
 import { BottomSheet } from '../components/BottomSheet';
 import { CodeActions } from '../components/CodeActions';
 import { DatePickerField } from '../components/DatePickerField';
+import { PartnerSheet } from '../components/PartnerSheet';
 import { NotificationTestCard } from '../components/NotificationTestCard';
 import { Button, Card, Divider, Screen, Txt } from '../components/ui';
 import { getAvatar } from '../constants/avatars';
@@ -40,6 +41,7 @@ export default function SettingsScreen() {
   const { couple, partner } = useCouple();
   const { colors, mode, setMode } = useTheme();
   const [avatarOpen, setAvatarOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
 
   const anniversary = tsToDate(couple?.anniversaryDate) ?? new Date();
 
@@ -176,12 +178,19 @@ export default function SettingsScreen() {
         </View>
         <CodeActions code={couple?.inviteCode ?? null} />
         <View className="mt-3 flex-row items-center justify-between">
-          <View className="flex-row items-center">
+          <Pressable
+            onPress={() => setProfileOpen(true)}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel={`Perfil de ${firstName(partner?.displayName)}`}
+            className="flex-row items-center active:opacity-70"
+          >
             <Ionicons name="checkmark-circle" size={18} color={colors.success} />
             <Txt tone="muted" className="ml-1.5">
               Vinculado con {firstName(partner?.displayName)}
             </Txt>
-          </View>
+            <Ionicons name="chevron-forward" size={15} color={colors.muted} />
+          </Pressable>
           <Pressable onPress={confirmUnlink} hitSlop={8} accessibilityRole="button">
             <Txt variant="caption" tone="coral" className="font-semibold">
               Desvincular
@@ -269,6 +278,7 @@ export default function SettingsScreen() {
         Nosotros · v1.0
       </Txt>
 
+      <PartnerSheet visible={profileOpen} onClose={() => setProfileOpen(false)} />
       <BottomSheet visible={avatarOpen} onClose={() => setAvatarOpen(false)} title="Elige tu avatar">
         <AvatarPicker
           selected={userDoc?.avatarId ?? ''}

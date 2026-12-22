@@ -1,5 +1,15 @@
 # Changelog
 
+## Estados temporales
+
+- Mi estado: 12 sugerencias o texto propio de hasta 60 caracteres, emoji y duración de 30 minutos a 24 horas o hasta quitarlo. Se puede editar, ocultar y quitar.
+- Se ve en Inicio, en el perfil de la pareja y como insignia junto al avatar del chat; al tocarla se abre completo.
+- Respuestas según el estado (abrazo, "Yo también", "Estoy aquí", "Buenas noches", abrir Chispa). Solo se envían al tocarlas y usan los toques existentes.
+- Independiente del mood: una fila por persona, sin historial, y caduca con la hora del servidor.
+- Realtime solo transmite que hubo un cambio. El contenido se pide a `status_get`, que aplica pareja, vencimiento y "oculto".
+- Aviso opcional para quien comparte y para quien recibe; respeta silencio, horario y privacidad de notificaciones.
+- Requiere la migración 009 antes de publicar la app.
+
 ## Notas de voz
 
 - Grabar manteniendo pulsado el micrófono: izquierda cancela, arriba bloquea. Pausa, revisión, borrar y volver a grabar, y envío de una sola apertura.

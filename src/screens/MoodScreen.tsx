@@ -1,12 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, View } from 'react-native';
+import { Alert, Pressable, View } from 'react-native';
 import { AvatarFace } from '../components/Avatar';
 import { MoodGrid } from '../components/MoodGrid';
+import { PartnerSheet, StatusBadge } from '../components/PartnerSheet';
 import { MoodWeek } from '../components/MoodWeek';
 import { Button, Card, Input, Screen, SectionTitle, Txt } from '../components/ui';
 import { getMood, MOOD_TEXT_MAX } from '../constants/moods';
 import { useAuth } from '../context/AuthContext';
 import { useCouple } from '../context/CoupleContext';
+import { useStatus } from '../context/StatusContext';
 import { useTheme } from '../context/ThemeContext';
 import { subscribeMoodHistorySince, updateMood } from '../services/db';
 import type { MoodHistoryEntry, MoodKey } from '../types';
@@ -23,6 +25,8 @@ export default function MoodScreen() {
   const [mood, setMood] = useState<MoodKey>(userDoc?.currentMood ?? 'happy');
   const [text, setText] = useState('');
   const [saving, setSaving] = useState(false);
+  const { partner: partnerStatus } = useStatus();
+  const [profileOpen, setProfileOpen] = useState(false);
   const [weekHistory, setWeekHistory] = useState<MoodHistoryEntry[]>([]);
 
   const todayKey = startOfDay(now).getTime();
@@ -69,16 +73,23 @@ export default function MoodScreen() {
           </Txt>
         </View>
         {partner ? (
-          <View className="items-center">
+          <Pressable
+            onPress={() => setProfileOpen(true)}
+            accessibilityRole="button"
+            accessibilityLabel={`Perfil de ${firstName(partner.displayName)}`}
+            className="items-center active:opacity-70"
+          >
             <View className="rounded-full border-2 p-0.5" style={{ borderColor: colors.coral }}>
               <AvatarFace avatarId={partner.avatarId} mood={partner.currentMood} size={44} />
+              {partnerStatus ? <StatusBadge emoji={partnerStatus.emoji} /> : null}
             </View>
             <Txt variant="caption" tone="muted" className="mt-1">
               {getMood(partner.currentMood).emoji} {firstName(partner.displayName)}
             </Txt>
-          </View>
+          </Pressable>
         ) : null}
       </View>
+      <PartnerSheet visible={profileOpen} onClose={() => setProfileOpen(false)} />
 
       <View className="mt-6">
         <MoodGrid selected={mood} onSelect={setMood} avatarId={userDoc?.avatarId ?? ''} />

@@ -7,7 +7,8 @@ export type RootStackParamList = {
   Setup: undefined;
   Main: NavigatorScreenParams<MainTabParamList> | undefined;
   Settings: undefined;
-  Chat: undefined;
+  /** chispa: abrir la experiencia Chispa al entrar */
+  Chat: { chispa?: boolean } | undefined;
 };
 
 export type MainTabParamList = {

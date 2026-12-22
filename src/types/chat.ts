@@ -72,6 +72,8 @@ export interface ChatPreferences {
   mutedUntil: number | null;
   /** Compartir cuándo leo y reproduzco (lo aplica el servidor) */
   shareReceipts: boolean;
+  /** Avisarme cuando mi pareja comparte un estado */
+  statusNotify: boolean;
 }
 
 export const DEFAULT_CHAT_PREFERENCES: ChatPreferences = {
@@ -81,6 +83,7 @@ export const DEFAULT_CHAT_PREFERENCES: ChatPreferences = {
   vibrate: true,
   mutedUntil: null,
   shareReceipts: true,
+  statusNotify: true,
 };
 
 /** reacciones[messageId][userId] = emoji */

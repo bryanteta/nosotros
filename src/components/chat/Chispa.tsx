@@ -13,12 +13,17 @@ export function Chispa({
   peer,
   here,
   onOpen,
+  asked,
+  onAsked,
 }: {
   room: React.RefObject<ChatRoom | null>;
   peer: Spark | null;
   here: boolean;
   /** Avisa al chat para no mostrar otras cosas encima de la partida */
   onOpen: (open: boolean) => void;
+  /** Se pidió desde otro sitio (al tocar "Abrir Chispa" en un estado) */
+  asked: boolean;
+  onAsked: () => void;
 }) {
   const { colors } = useTheme();
   const [visible, show] = useState(false);
@@ -26,6 +31,12 @@ export function Chispa({
     onOpen(visible);
     return () => onOpen(false);
   }, [visible, onOpen]);
+  useEffect(() => {
+    if (!asked) return;
+    onAsked();
+    ignore(null);
+    show(true);
+  }, [asked, onAsked]);
   const [level, pick] = useState(0);
   const [me, setMe] = useState<Spark | null>(null);
   const [mode, setMode] = useState<'online' | 'pass' | 'together'>('online');

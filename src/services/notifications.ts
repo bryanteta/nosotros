@@ -47,7 +47,7 @@ export function configureNotifications(): void {
       const data = notification.request.content.data as { kind?: string } | undefined;
       // Estos ya se muestran con un aviso propio dentro de la app
       const handledInApp =
-        ['poke', 'mood', 'photo', 'event_added', 'avatar'].includes(data?.kind ?? '') || (data?.kind === 'chat' && chatOnScreen);
+        ['poke', 'mood', 'status', 'photo', 'event_added', 'avatar'].includes(data?.kind ?? '') || (data?.kind === 'chat' && chatOnScreen);
       return {
         shouldShowBanner: !handledInApp,
         shouldShowList: !handledInApp,

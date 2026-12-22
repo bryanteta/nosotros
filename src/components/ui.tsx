@@ -218,6 +218,8 @@ export function Chip({
   return (
     <Pressable
       onPress={onPress}
+      accessibilityRole="button"
+      accessibilityState={{ selected }}
       className="mr-2 flex-row items-center rounded-full border px-3 py-1.5"
       style={{
         borderColor: selected ? accent : colors.line,

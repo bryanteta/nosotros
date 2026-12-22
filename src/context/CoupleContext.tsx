@@ -77,6 +77,8 @@ interface CoupleContextValue {
   dismissIncomingPoke: () => void;
   activity: Activity | null;
   dismissActivity: () => void;
+  /** Muestra un aviso dentro de la app */
+  notice: (a: Omit<Activity, 'id'>) => void;
   /** Toques y fotos de la pareja que aún no he visto */
   unreadPokes: number;
   unreadPhotos: number;
@@ -514,6 +516,7 @@ export function CoupleProvider({ children }: { children: React.ReactNode }) {
       dismissIncomingPoke,
       activity,
       dismissActivity,
+      notice: showActivity,
       unreadPokes,
       unreadPhotos,
       markPokesSeen,
@@ -527,6 +530,7 @@ export function CoupleProvider({ children }: { children: React.ReactNode }) {
       dismissOutside,
     }),
     [
+      showActivity,
       outside,
       startOutside,
       cancelOutside,

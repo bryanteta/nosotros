@@ -335,12 +335,19 @@ export async function fetchPreferences(uid: string): Promise<ChatPreferences> {
     vibrate: data.vibrate,
     mutedUntil: muted,
     shareReceipts: data.share_receipts !== false,
+    statusNotify: data.status_notify !== false,
   };
 }
 
 /** Aparte de las demás: es una decisión de privacidad y no debe cambiar al guardar otra cosa. */
 export async function saveShareReceipts(uid: string, share: boolean): Promise<void> {
   const { error } = await supabase.from('chat_preferences').upsert({ user_id: uid, share_receipts: share });
+  if (error) throw new Error(translate(error.message));
+}
+
+/** Avisos de los estados temporales de mi pareja (los envía el servidor). */
+export async function saveStatusNotify(uid: string, on: boolean): Promise<void> {
+  const { error } = await supabase.from('chat_preferences').upsert({ user_id: uid, status_notify: on });
   if (error) throw new Error(translate(error.message));
 }
 
