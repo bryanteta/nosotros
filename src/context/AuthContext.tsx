@@ -10,7 +10,8 @@ import { googleAuthConfig } from '../config/firebaseConfig';
 import { type Unsubscribe, deleteMyAccount, savePushToken, subscribeUser } from '../services/db';
 import { copyLegacyProfile, signInLegacy, signOutLegacy } from '../services/legacy';
 import { clearLocalChat } from '../services/localData';
-import { supabase } from '../services/supabase';
+import { savedUser, supabase } from '../services/supabase';
+import { friendly } from '../utils/errors';
 import { registerForPushNotifications, registerIfAlreadyAllowed } from '../services/notifications';
 import type { UserDoc } from '../types';
 
@@ -72,7 +73,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           setInitializing(false);
         },
         (e) => {
-          setAuthError(`No pudimos cargar tu perfil: ${e.message}`);
+          setAuthError(`No pudimos cargar tu perfil. ${friendly(e)}`);
           setInitializing(false);
         },
       );
@@ -85,11 +86,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     supabase.auth
       .getSession()
-      .then(({ data }) => apply(data.session?.user ?? null))
-      .catch(() => apply(null));
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
+      .then(async ({ data }) => apply(data.session?.user ?? (await savedUser())))
+      .catch(async () => apply(await savedUser()));
+    const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
       // Fuera del callback: Supabase recomienda no llamar a la API dentro de él
-      setTimeout(() => apply(session?.user ?? null), 0);
+      setTimeout(async () => {
+        // Un arranque sin red llega como "sin sesión"; cerrar sesión de verdad sí borra la guardada
+        apply(session?.user ?? (event === 'SIGNED_OUT' ? null : await savedUser()));
+      }, 0);
     });
     return () => {
       sub.subscription.unsubscribe();
@@ -120,7 +124,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setAuthError(`No pudimos iniciar sesión con Google (código ${e.code}).`);
         return;
       }
-      setAuthError(`No pudimos iniciar sesión: ${(e as Error).message}`);
+      setAuthError(`No pudimos iniciar sesión. ${friendly(e)}`);
     } finally {
       setSigningIn(false);
     }

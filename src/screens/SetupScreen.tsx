@@ -9,6 +9,7 @@ import { completeSetup } from '../services/db';
 import { tsToDate } from '../utils/date';
 import { firstName } from '../utils/format';
 import { success } from '../utils/haptics';
+import { friendly } from '../utils/errors';
 
 export default function SetupScreen() {
   const { userDoc } = useAuth();
@@ -31,7 +32,7 @@ export default function SetupScreen() {
       await completeSetup(userDoc.uid, couple.coupleId, avatarId, anniversary);
       success();
     } catch (e) {
-      Alert.alert('No se pudo guardar', (e as Error).message);
+      Alert.alert('No se pudo guardar', friendly(e));
       setSaving(false);
     }
   };

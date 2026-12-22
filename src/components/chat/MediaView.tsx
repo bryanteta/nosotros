@@ -39,6 +39,7 @@ import { useCouple } from '../../context/CoupleContext';
 import { uploadInstantPhoto } from '../../services/db';
 import { saveToGallery } from '../../services/saveImage';
 import { useTheme } from '../../context/ThemeContext';
+import { friendly } from '../../utils/errors';
 
 /** Al desmontarse, useVideoPlayer libera el reproductor */
 export function Movie({ uri, onEnd, onPlay }: { uri: string; onEnd?: () => void; onPlay?: () => void }) {
@@ -138,21 +139,12 @@ function ViewerAction({
 
 // ─── Adjunto dentro de la burbuja ────────────────────────────────────────────
 
-export const Attachment = React.memo(AttachmentBase);
-function AttachmentBase({
-  media,
-  temporary,
-  receivedId,
-}: {
-  media: Media;
-  temporary: boolean;
-  /** Solo en mensajes de mi pareja: al verlo o reproducirlo se registra la hora */
-  receivedId?: string;
-}) {
-  const { colors } = useTheme();
+/** Miniatura y apertura de un adjunto. `near`: está cerca de la pantalla y puede descargarse */
+function useAttachment(media: Media, temporary: boolean, near: boolean, wanted: () => boolean) {
   const { locked } = useAppLock();
   const settings = useMediaSettings();
-  const near = useNear(media.path);
+  const stillWanted = useRef(wanted);
+  stillWanted.current = wanted;
   const isImage = media.type === 'image';
   // Si ya está en el teléfono se pinta al instante
   const [preview, setPreview] = useState(() => (isImage ? peekThumb(media.path, temporary) ?? '' : ''));
@@ -176,7 +168,7 @@ function AttachmentBase({
     if (!isImage || locked || preview || !near || broken.current > 2) return;
     let live = true;
     let retry: ReturnType<typeof setTimeout> | undefined;
-    thumb(media, temporary, autoDownload(), () => isNear(media.path))
+    thumb(media, temporary, autoDownload(), () => stillWanted.current())
       .then((uri) => {
         if (live) setPreview(uri);
       })
@@ -218,11 +210,37 @@ function AttachmentBase({
       if (alive.current && turn === opening.current) setBusy(false);
     }
   }
+  const onBroken = () => {
+    // El sistema pudo vaciar la caché: se vuelve a pedir
+    broken.current += 1;
+    setLoaded(false);
+    void forgetFiles(media.path.replace(/\.[^.]+$/, '')).then(() => alive.current && setPreview(''));
+  };
+  return { locked, preview, loaded, setLoaded, onBroken, full, close: () => setFull(''), busy, failed, show };
+}
+
+type AttachmentProps = {
+  media: Media;
+  temporary: boolean;
+  /** Solo en mensajes de mi pareja: al verlo o reproducirlo se registra la hora */
+  receivedId?: string;
+};
+export const Attachment = React.memo(AttachmentBase);
+function AttachmentBase({ media, temporary, receivedId }: AttachmentProps) {
+  const { colors } = useTheme();
+  const near = useNear(media.path);
+  const isImage = media.type === 'image';
+  const { locked, preview, loaded, setLoaded, onBroken, full, close, busy, failed, show } = useAttachment(
+    media,
+    temporary,
+    near,
+    () => isNear(media.path),
+  );
   if (locked) return null;
 
   return (
     <>
-      <Pressable accessibilityLabel="Abrir adjunto" disabled={busy} onPress={show} style={{ marginVertical: 5 }}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Abrir adjunto" disabled={busy} onPress={show} style={{ marginVertical: 5 }}>
         {isImage ? (
           <View
             style={{
@@ -241,12 +259,7 @@ function AttachmentBase({
                 resizeMethod="resize"
                 fadeDuration={150}
                 onLoad={() => setLoaded(true)}
-                onError={() => {
-                  // El sistema pudo vaciar la caché: se vuelve a pedir
-                  broken.current += 1;
-                  setLoaded(false);
-                  void forgetFiles(media.path.replace(/\.[^.]+$/, '')).then(() => alive.current && setPreview(''));
-                }}
+                onError={onBroken}
                 style={{ position: 'absolute', width: '100%', height: '100%' }}
                 resizeMode="cover"
               />
@@ -306,12 +319,102 @@ function AttachmentBase({
           temporary={temporary}
           uri={full}
           seen={() => receivedId && void markOpened(receivedId)}
-          close={() => setFull('')}
+          close={close}
         />
       ) : null}
     </>
   );
 }
+
+/** Cuadro de la galería compartida. Usa las mismas reglas de descarga y caché que el chat */
+export const MediaTile = React.memo(function MediaTile({
+  media,
+  temporary,
+  receivedId,
+  size,
+  label,
+  locate,
+}: AttachmentProps & { size: number; label: string; locate: () => void }) {
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  // La cuadrícula solo monta lo cercano; lo que ya se quitó no se descarga
+  const { locked, preview, setLoaded, onBroken, full, close, busy, failed, show } = useAttachment(
+    media,
+    temporary,
+    true,
+    () => mounted.current,
+  );
+  if (locked) return null;
+  const picture = media.type === 'video' ? media.cover && 'data:image/jpeg;base64,' + media.cover : preview;
+  return (
+    <>
+      <Pressable
+        onPress={show}
+        onLongPress={locate}
+        disabled={busy}
+        accessibilityRole="button"
+        accessibilityLabel={failed ? label + '. No se pudo abrir, toca para reintentar' : label}
+        accessibilityHint="Mantén presionado para verlo en el chat"
+      >
+        <View
+          style={{ width: size, height: size, borderRadius: 8, overflow: 'hidden', backgroundColor: '#1B2A2A' }}
+          className="items-center justify-center"
+        >
+          {picture ? (
+            <Image
+              source={{ uri: picture }}
+              resizeMethod="resize"
+              resizeMode="cover"
+              fadeDuration={120}
+              onLoad={() => setLoaded(true)}
+              onError={onBroken}
+              style={{ position: 'absolute', width: '100%', height: '100%' }}
+            />
+          ) : null}
+          {busy ? (
+            <ActivityIndicator color="#FFFFFF" />
+          ) : failed ? (
+            <Ionicons name="refresh" size={26} color="#FFFFFF" />
+          ) : media.type === 'video' ? (
+            <Ionicons name="play-circle" size={34} color="rgba(255,255,255,0.92)" />
+          ) : !picture ? (
+            <Ionicons name="image-outline" size={24} color="rgba(255,255,255,0.6)" />
+          ) : null}
+          {temporary ? (
+            <View className="absolute left-1.5 top-1.5 rounded-full p-1" style={{ backgroundColor: 'rgba(0,0,0,0.5)' }}>
+              <Ionicons name="time-outline" size={13} color="#FFFFFF" />
+            </View>
+          ) : null}
+          {media.type === 'video' && media.duration ? (
+            <Text
+              style={{ position: 'absolute', right: 6, bottom: 4, color: '#FFFFFF', fontSize: 11.5, fontWeight: '700', textShadowColor: '#000', textShadowRadius: 4 }}
+            >
+              {clock(media.duration)}
+            </Text>
+          ) : null}
+        </View>
+      </Pressable>
+      {full ? (
+        <Viewer
+          media={media}
+          temporary={temporary}
+          uri={full}
+          seen={() => receivedId && void markOpened(receivedId)}
+          close={close}
+          locate={() => {
+            close();
+            locate();
+          }}
+        />
+      ) : null}
+    </>
+  );
+});
 
 // ─── Visor a pantalla completa ───────────────────────────────────────────────
 // Existe solo mientras está abierto: al cerrarlo se liberan el reproductor y la imagen original.
@@ -322,6 +425,7 @@ function Viewer({
   uri,
   seen,
   close,
+  locate,
 }: {
   media: Media;
   temporary: boolean;
@@ -329,6 +433,8 @@ function Viewer({
   /** La foto ya se ve, o el video empezó */
   seen: () => void;
   close: () => void;
+  /** Ver el mensaje en la conversación (solo desde la galería) */
+  locate?: () => void;
 }) {
   const { userDoc } = useAuth();
   const { couple, partner } = useCouple();
@@ -367,11 +473,11 @@ function Viewer({
     if (saving || saved) return;
     setSaving(true);
     try {
-      await saveToGallery(uri);
+      if (!(await saveToGallery(uri))) return;
       setSaved(true);
       toast.show('Guardada en tu galería');
     } catch (e) {
-      Alert.alert('No se pudo guardar', (e as Error).message || 'Inténtalo otra vez.');
+      Alert.alert('No se pudo guardar', friendly(e));
     } finally {
       setSaving(false);
     }
@@ -422,7 +528,20 @@ function Viewer({
           <Text style={{ color: 'rgba(255,255,255,0.85)', fontSize: 15, fontWeight: '600' }}>
             {media.type === 'video' ? 'Video' : 'Foto'}
           </Text>
-          <View style={{ width: 44 }} />
+          {locate ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Ver en el chat"
+              hitSlop={10}
+              onPress={locate}
+              className="h-11 w-11 items-center justify-center rounded-full"
+              style={{ backgroundColor: 'rgba(255,255,255,0.14)' }}
+            >
+              <Ionicons name="chatbubble-ellipses-outline" size={21} color="#FFFFFF" />
+            </Pressable>
+          ) : (
+            <View style={{ width: 44 }} />
+          )}
         </View>
 
         {/* Acciones de la foto */}

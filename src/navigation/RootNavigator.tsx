@@ -16,6 +16,8 @@ import { isAppLocked, onAppUnlocked } from '../services/appLock';
 import LinkPartnerScreen from '../screens/LinkPartnerScreen';
 import LoginScreen from '../screens/LoginScreen';
 import ChatScreen from '../screens/ChatScreen';
+import GalleryScreen from '../screens/GalleryScreen';
+import { ScreenBoundary } from '../components/ScreenBoundary';
 import SettingsScreen from '../screens/SettingsScreen';
 import SetupScreen from '../screens/SetupScreen';
 import SplashScreen from '../screens/SplashScreen';
@@ -109,6 +111,9 @@ export default function RootNavigator() {
       <StatusBar style={isDark ? 'light' : 'dark'} />
       <Stack.Navigator
         screenOptions={{ headerShown: false, animation: 'fade', contentStyle: { backgroundColor: colors.paper } }}
+        screenLayout={({ children, navigation }) => (
+          <ScreenBoundary back={navigation.canGoBack() ? () => navigation.goBack() : undefined}>{children}</ScreenBoundary>
+        )}
       >
         {stage === 'splash' && <Stack.Screen name="Splash" component={SplashScreen} />}
         {stage === 'login' && <Stack.Screen name="Login" component={LoginScreen} />}
@@ -119,6 +124,7 @@ export default function RootNavigator() {
             <Stack.Screen name="Main" component={MainTabs} />
             <Stack.Screen name="Settings" component={SettingsScreen} options={{ animation: 'slide_from_right' }} />
             <Stack.Screen name="Chat" component={ChatScreen} options={{ animation: 'slide_from_right' }} />
+            <Stack.Screen name="Gallery" component={GalleryScreen} options={{ animation: 'slide_from_right' }} />
           </>
         )}
       </Stack.Navigator>

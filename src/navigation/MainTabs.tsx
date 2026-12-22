@@ -1,5 +1,6 @@
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import React from 'react';
+import { ScreenBoundary } from '../components/ScreenBoundary';
 import { TabBar } from '../components/TabBar';
 import CalendarScreen from '../screens/CalendarScreen';
 import HomeScreen from '../screens/HomeScreen';
@@ -12,7 +13,7 @@ const Tab = createBottomTabNavigator<MainTabParamList>();
 
 export default function MainTabs() {
   return (
-    <Tab.Navigator initialRouteName="Home" tabBar={(props) => <TabBar {...props} />} screenOptions={{ headerShown: false, animation: 'shift' }}>
+    <Tab.Navigator initialRouteName="Home" tabBar={(props) => <TabBar {...props} />} screenOptions={{ headerShown: false, animation: 'shift' }} screenLayout={({ children }) => <ScreenBoundary>{children}</ScreenBoundary>}>
       <Tab.Screen name="Mood" component={MoodScreen} options={{ title: 'Estado de ánimo' }} />
       <Tab.Screen name="Calendar" component={CalendarScreen} options={{ title: 'Calendario' }} />
       <Tab.Screen name="Home" component={HomeScreen} options={{ title: 'Inicio' }} />

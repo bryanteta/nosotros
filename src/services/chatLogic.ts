@@ -31,8 +31,9 @@ export function outboxToMessage(o: ChatOutboxItem, sending: boolean): ChatMessag
     coupleId: o.coupleId,
     senderId: o.senderId,
     sticker: o.sticker,
-    type: o.media?.type ?? 'text',
+    type: o.media?.type ?? o.upload?.type ?? 'text',
     ...(o.media && { media: o.media }),
+    ...(o.upload && { upload: o.upload }),
     body: o.body,
     replyToId: o.replyToId,
     createdAt: o.createdAt,
@@ -41,6 +42,40 @@ export function outboxToMessage(o: ChatOutboxItem, sending: boolean): ChatMessag
     status: o.failed ? 'failed' : sending ? 'sending' : 'pending',
     error: o.error,
   };
+}
+
+/**
+ * Siguiente mensaje de la cola que se puede enviar, en orden de escritura. Un archivo que aún sube no
+ * detiene los textos; los archivos elegidos juntos sí esperan a los anteriores de su grupo, salvo a los
+ * que agotaron sus intentos (stalled).
+ */
+export function nextToSend(
+  outbox: ChatOutboxItem[],
+  tried: Set<string>,
+  stalled: (clientId: string) => boolean = () => false,
+): ChatOutboxItem | undefined {
+  const blocked = new Set<string>();
+  for (const o of [...outbox].sort((a, b) => a.createdAt - b.createdAt)) {
+    const batch = o.upload?.batch;
+    if (o.failed || tried.has(o.clientId)) continue;
+    if (o.upload && !o.media) {
+      if (batch && !stalled(o.clientId)) blocked.add(batch);
+      continue;
+    }
+    if (batch && blocked.has(batch)) continue;
+    return o;
+  }
+  return undefined;
+}
+
+/** Mensajes de mi pareja posteriores a lo último que vi (lo que hay sin ver más abajo) */
+export function unseenCount(messages: ChatMessage[], uid: string, seenThrough: number): number {
+  let count = 0;
+  for (const m of messages) {
+    if (m.createdAt <= seenThrough) break;
+    if (m.senderId !== uid && !m.deletedAt) count += 1;
+  }
+  return count;
 }
 
 /** Orden del chat: más nuevo primero (la lista va invertida). */
@@ -94,6 +129,23 @@ export function mergeMessages(current: ChatMessage[], incoming: ChatMessage[]): 
   if (!out.length || compareDesc(out[out.length - 1], added[0]) <= 0) return out.concat(added);
   if (compareDesc(added[added.length - 1], out[0]) <= 0) return added.concat(out);
   return out.concat(added).sort(compareDesc);
+}
+
+/**
+ * Primera página del servidor sobre la copia local. Si entre las dos faltan mensajes (llegaron más de
+ * una página desde la última vez) la copia se descarta: unirlas dejaría un hueco que nunca se llena.
+ */
+export function joinFirstPage(saved: ChatMessage[], page: ChatMessage[], pageSize: number): ChatMessage[] {
+  if (!page.length) return [];
+  const ids = new Set(page.map((m) => m.id));
+  const newest = page[0].createdAt;
+  const oldest = page[page.length - 1].createdAt;
+  const joined = page.length < pageSize || saved.some((m) => ids.has(m.id));
+  // Lo más nuevo que la página llegó en vivo mientras se pedía
+  return mergeMessages(
+    saved.filter((m) => m.createdAt > newest || (joined && m.createdAt < oldest)),
+    page,
+  );
 }
 
 /** Mismo contenido visible (dos descargas del mismo mensaje dan objetos distintos) */
@@ -238,7 +290,8 @@ export function buildRows(messages: ChatMessage[], opts: { firstUnreadId?: strin
     const olderDay = older ? dayOf(older.createdAt) : '';
     const sameAsNewer = !!newer && newer.senderId === m.senderId && newer.createdAt - m.createdAt < GROUP_GAP_MS && newerDay === day;
     const sameAsOlder = !!older && older.senderId === m.senderId && m.createdAt - older.createdAt < GROUP_GAP_MS && olderDay === day;
-    add({ kind: 'message', key: m.id, message: m, groupStart: !sameAsOlder, groupEnd: !sameAsNewer });
+    // clientId no cambia al confirmarse: la burbuja sigue montada y su estado puede hacer transición
+    add({ kind: 'message', key: m.clientId ? `${m.senderId}|${m.clientId}` : m.id, message: m, groupStart: !sameAsOlder, groupEnd: !sameAsNewer });
     if (opts.firstUnreadId && m.id === opts.firstUnreadId) {
       add({ kind: 'unread', key: `unread-${m.id}`, count: opts.unreadCount ?? 0 });
     }
@@ -293,4 +346,21 @@ export function firstUnread(messages: ChatMessage[], uid: string, myLastReadAt: 
     }
   }
   return { id, count };
+}
+
+/** Filas que se añaden de una vez al bajar desde un mensaje lejano */
+export const WINDOW_STEP = 40;
+/** Primera fila que se muestra: la del mensaje de esa hora o el anterior. null = todo, desde el último */
+export function windowStart(rows: ChatRow[], at: number | null): number {
+  if (at === null) return 0;
+  const i = rows.findIndex((r) => r.kind === 'message' && r.message.createdAt <= at);
+  return Math.max(0, i);
+}
+/** Hora desde la que mostrar al añadir `step` filas más nuevas. null cuando ya se llega al último */
+export function growWindow(rows: ChatRow[], at: number, step = WINDOW_STEP): number | null {
+  for (let i = windowStart(rows, at) - step; i > 0; i -= 1) {
+    const r = rows[i];
+    if (r.kind === 'message') return r.message.createdAt;
+  }
+  return null;
 }

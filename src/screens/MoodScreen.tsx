@@ -16,6 +16,7 @@ import { formatTime, startOfDay, tsToDate } from '../utils/date';
 import { firstName } from '../utils/format';
 import { success } from '../utils/haptics';
 import { useNow } from '../utils/hooks';
+import { friendly } from '../utils/errors';
 
 export default function MoodScreen() {
   const { userDoc } = useAuth();
@@ -47,7 +48,7 @@ export default function MoodScreen() {
       success();
       setText('');
     } catch (e) {
-      Alert.alert('No se pudo actualizar', (e as Error).message);
+      Alert.alert('No se pudo actualizar', friendly(e));
     } finally {
       setSaving(false);
     }

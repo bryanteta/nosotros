@@ -1,15 +1,22 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, Text, TextInput, View } from 'react-native';
+import React, { useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, Alert, Pressable, Text, TextInput, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
-import { searchMessages } from '../../services/chat';
+import { messageNear, searchMessages, type Day } from '../../services/chat';
+import { friendly } from '../../utils/errors';
 import { dayLabel } from '../../services/chatLogic';
 import type { ChatMessage } from '../../types/chat';
-import { formatTime } from '../../utils/date';
+import { formatLongDate, formatTime } from '../../utils/date';
 import { BottomSheet } from '../BottomSheet';
-import { Txt } from '../ui';
+import { DatePickerField } from '../DatePickerField';
+import { Button, Txt } from '../ui';
 
-/** Buscar texto en la conversación, o ver solo mis favoritos. */
+const wholeDay = (d: Date): Day => ({
+  from: new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(),
+  to: new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime(),
+});
+
+/** Buscar por texto o por fecha en la conversación, o ver solo mis favoritos. */
 export function ChatSearchSheet({
   visible,
   coupleId,
@@ -34,19 +41,22 @@ export function ChatSearchSheet({
   const { colors } = useTheme();
   const [mediaOnly,setMediaOnly]=useState(false);
   const [query, setQuery] = useState('');
+  const [date, setDate] = useState<Date | null>(null);
+  const [going, setGoing] = useState(false);
+  const day = useMemo(() => (date ? wholeDay(date) : null), [date]);
   const [onlyFavorites, setOnlyFavorites] = useState(false);
   const [results, setResults] = useState<ChatMessage[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (visible) { setOnlyFavorites(initialFavorites);setMediaOnly(false); }
+    if (visible) { setOnlyFavorites(initialFavorites);setMediaOnly(false);setDate(null); }
   }, [visible, initialFavorites]);
 
   useEffect(() => {
     if (!visible) return;
     const q = query.trim();
-    if (!mediaOnly && !onlyFavorites && q.length < 2) {
+    if (!day && !mediaOnly && !onlyFavorites && q.length < 2) {
       setResults([]);
       setError(null);
       return;
@@ -54,21 +64,45 @@ export function ChatSearchSheet({
     let cancelled = false;
     setLoading(true);
     const t = setTimeout(() => {
-      searchMessages(coupleId, q, onlyFavorites ? [...favorites] : undefined, mediaOnly)
+      searchMessages(coupleId, q, onlyFavorites ? [...favorites] : undefined, mediaOnly, day)
         .then((r) => {
           if (!cancelled) {
             setResults(r.filter(hiddenFilter));
             setError(null);
           }
         })
-        .catch(() => !cancelled && setError('No se pudo buscar. Revisa tu conexión.'))
+        .catch((e) => {
+          if (cancelled) return;
+          setResults([]);
+          setError(friendly(e));
+        })
         .finally(() => !cancelled && setLoading(false));
     }, 300);
     return () => {
       cancelled = true;
       clearTimeout(t);
     };
-  }, [mediaOnly, visible, query, onlyFavorites, coupleId, favorites, hiddenFilter]);
+  }, [mediaOnly, visible, query, onlyFavorites, coupleId, favorites, hiddenFilter, day]);
+
+  const goToDay = async () => {
+    if (!day || going) return;
+    setGoing(true);
+    setError(null);
+    try {
+      const found = await messageNear(coupleId, day, hiddenFilter);
+      if (!found) setError('Todavía no hay mensajes en la conversación.');
+      else if (found.exact) onSelect(found.message);
+      else
+        Alert.alert('Ese día no hablaron por aquí', `Lo más cercano es del ${formatLongDate(new Date(found.message.createdAt))}.`, [
+          { text: 'Cancelar', style: 'cancel' },
+          { text: 'Ir ahí', onPress: () => onSelect(found.message) },
+        ]);
+    } catch (e) {
+      setError(friendly(e));
+    } finally {
+      setGoing(false);
+    }
+  };
 
   useEffect(()=>{
     const next=results.reduce((n,m)=>Math.min(n,m.expiresAt??Infinity),Infinity);
@@ -90,28 +124,34 @@ export function ChatSearchSheet({
           accessibilityLabel="Buscar"
         />
       </View>
-      <View className="mt-3 flex-row">
-        <Pressable onPress={()=>setMediaOnly(v=>!v)} className="mr-2 rounded-full px-3 py-1.5" style={{backgroundColor:mediaOnly?colors.tealSoft:colors.paper}}>
-          <Txt>{mediaOnly?'✓ ':''}Multimedia</Txt>
-        </Pressable>
-        <Pressable
-          onPress={() => setOnlyFavorites((v) => !v)}
-          accessibilityRole="checkbox"
-          accessibilityState={{ checked: onlyFavorites }}
-          className="flex-row items-center rounded-full border px-3 py-1.5"
-          style={{ borderColor: onlyFavorites ? colors.teal : colors.line, backgroundColor: onlyFavorites ? colors.tealSoft : 'transparent' }}
-        >
-          <Ionicons name={onlyFavorites ? 'star' : 'star-outline'} size={14} color={onlyFavorites ? colors.tealDeep : colors.muted} />
-          <Text style={{ marginLeft: 6, color: onlyFavorites ? colors.tealDeep : colors.muted }}>Solo favoritos</Text>
-        </Pressable>
+      <View className="mt-3 flex-row flex-wrap" style={{ rowGap: 8 }}>
+        <Filter icon="calendar-outline" label="Fecha" on={!!date} toggle={() => setDate((v) => (v ? null : new Date()))} />
+        <Filter icon="images-outline" label="Multimedia" on={mediaOnly} toggle={() => setMediaOnly((v) => !v)} />
+        <Filter icon="star-outline" label="Favoritos" on={onlyFavorites} toggle={() => setOnlyFavorites((v) => !v)} />
       </View>
+      {date ? (
+        <View className="mt-3">
+          <DatePickerField value={date} onChange={setDate} maximumDate={new Date()} />
+          <Button
+            title="Ir a ese día en el chat"
+            icon="arrow-forward"
+            size="sm"
+            variant="secondary"
+            className="mt-2"
+            loading={going}
+            onPress={() => void goToDay()}
+          />
+        </View>
+      ) : null}
 
       <View className="mt-3" style={{ minHeight: 120 }}>
         {loading ? <ActivityIndicator color={colors.teal} style={{ marginTop: 20 }} /> : null}
         {error ? <Txt tone="coral">{error}</Txt> : null}
         {!loading && !error && results.length === 0 ? (
           <Txt tone="muted" className="mt-4 text-center">
-            {onlyFavorites
+            {day && !onlyFavorites
+              ? 'Nada de ese día coincide.'
+              : onlyFavorites
               ? favorites.size
                 ? 'Ningún favorito coincide.'
                 : 'Aún no tienes mensajes favoritos. Mantén presionado un mensaje y toca "Favorito".'
@@ -124,6 +164,7 @@ export function ChatSearchSheet({
           <Pressable
             key={m.id}
             onPress={() => onSelect(m)}
+            accessibilityRole="button"
             className="border-b border-line py-3 active:opacity-70 dark:border-line-dark"
           >
             <View className="flex-row justify-between">
@@ -139,5 +180,34 @@ export function ChatSearchSheet({
         ))}
       </View>
     </BottomSheet>
+  );
+}
+
+function Filter({
+  icon,
+  label,
+  on,
+  toggle,
+}: {
+  icon: 'calendar-outline' | 'images-outline' | 'star-outline';
+  label: string;
+  on: boolean;
+  toggle: () => void;
+}) {
+  const { colors } = useTheme();
+  const tint = on ? colors.tealDeep : colors.muted;
+  return (
+    <Pressable
+      onPress={toggle}
+      hitSlop={6}
+      accessibilityRole="checkbox"
+      accessibilityState={{ checked: on }}
+      accessibilityLabel={label}
+      className="mr-2 flex-row items-center rounded-full border px-3 py-1.5"
+      style={{ borderColor: on ? colors.teal : colors.line, backgroundColor: on ? colors.tealSoft : 'transparent' }}
+    >
+      <Ionicons name={on ? 'checkmark' : icon} size={14} color={tint} />
+      <Text style={{ marginLeft: 6, color: tint }}>{label}</Text>
+    </Pressable>
   );
 }

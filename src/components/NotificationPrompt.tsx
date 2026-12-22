@@ -6,6 +6,7 @@ import { useTheme } from '../context/ThemeContext';
 import { getNotificationStatus, type NotificationStatus } from '../services/notifications';
 import { success } from '../utils/haptics';
 import { Button, Txt } from './ui';
+import { friendly } from '../utils/errors';
 
 /**
  * Aviso que aparece si este teléfono no puede recibir notificaciones con la
@@ -38,7 +39,7 @@ export function NotificationPrompt() {
   const hasToken = !!userDoc?.pushToken;
   useEffect(() => {
     if (granted && !hasToken) {
-      enableNotifications().catch((e: Error) => setError(e.message));
+      enableNotifications().catch((e: Error) => setError(friendly(e)));
     }
   }, [granted, hasToken, enableNotifications]);
 
@@ -57,7 +58,7 @@ export function NotificationPrompt() {
       success();
       refresh();
     } catch (e) {
-      setError((e as Error).message);
+      setError(friendly(e));
       refresh();
     } finally {
       setWorking(false);

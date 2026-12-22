@@ -4,6 +4,7 @@ import { startAlarm, stopAlarm } from '../../modules/nosotros-alarm';
 import { useAppLock } from '../context/AppLockContext';
 import { useCouple } from '../context/CoupleContext';
 import { firstName } from '../utils/format';
+import { friendly } from '../utils/errors';
 
 /** Ventana a pantalla completa cuando la pareja está afuera esperando. */
 export function OutsideAlert() {
@@ -31,7 +32,7 @@ export function OutsideAlert() {
     try {
       await answerOutside();
     } catch (e) {
-      Alert.alert('No se pudo avisar', (e as Error).message);
+      Alert.alert('No se pudo avisar', friendly(e));
     } finally {
       setSending(false);
     }

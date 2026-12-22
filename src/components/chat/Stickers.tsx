@@ -30,11 +30,12 @@ import {
   cachedSticker,
   forgetSticker,
 } from '../../services/stickers';
+import { friendly } from '../../utils/errors';
 
 type Catalog = { items: Map<string, Sticker>; resolve: (path: string) => Promise<string> };
 export const StickerContext = createContext<Catalog | null>(null);
 const warn = (e: unknown) =>
-  Alert.alert('Stickers', e instanceof Error ? e.message : 'No se pudo completar. Inténtalo de nuevo.');
+  Alert.alert('Stickers', friendly(e));
 let channelId=0;
 const shared = 'Nuestros';
 const tabs = ['Recientes', 'Favoritos', 'Amor', 'Risas', 'Chispa', 'Avatares', shared];

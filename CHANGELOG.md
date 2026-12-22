@@ -1,5 +1,18 @@
 # Changelog
 
+## Experiencia y estabilidad
+
+- Fotos y videos aparecen en el chat al enviarlos, con progreso circular, porcentaje y cancelar. Siguen subiendo al salir del chat, dos a la vez, y se reintentan sin volver a elegirlos.
+- Mensajes, reacciones y estados (enviado, entregado, leído) se animan solo cuando ocurren, no al recorrer el historial. Respeta "Quitar animaciones".
+- Chat: contador exacto de nuevos, vuelve a donde estabas, responder algo antiguo no mueve la lista y, al ir a un mensaje citado, el botón regresa a la respuesta.
+- Buscar por fecha, sola o con texto, e ir a ese día.
+- Menú del chat → "Fotos, videos, audios y enlaces": galería por fechas y por páginas. Sin eliminados, ocultos ni contenido de una sola apertura; lo temporal lleva un reloj, no se guarda y desaparece a su hora.
+- Errores en español, con reintento, y botón a Ajustes cuando un permiso quedó denegado. Un fallo en una pantalla o mensaje ya no deja la app en blanco.
+- La app abre sin conexión con lo guardado. Las peticiones tienen límite de tiempo.
+- Corregido: un mensaje escrito mientras salía el anterior se quedaba pendiente; faltaban mensajes si llegaban más de 50 sin abrir el chat; el borrador se perdía al salir enseguida; el contador sumaba uno aunque llegaran varios.
+- Ir a un mensaje lejano llega siempre a su sitio. Con letra grande o pantalla pequeña ya no se enciman ni cortan Inicio, el encabezado del chat, las pestañas y los botones.
+- Resultados y pendientes en [PRUEBAS.md](PRUEBAS.md). Sin migraciones ni módulos nativos nuevos.
+
 ## Estados temporales
 
 - Mi estado: 12 sugerencias o texto propio de hasta 60 caracteres, emoji y duración de 30 minutos a 24 horas o hasta quitarlo. Se puede editar, ocultar y quitar.

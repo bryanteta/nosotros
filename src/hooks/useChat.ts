@@ -26,12 +26,20 @@ import {
   setReaction,
   subscribeChat,
 } from '../services/chat';
-import { mergeMessages, mergeReactions, newClientId, outboxToMessage, validateBody } from '../services/chatLogic';
+import { markFresh } from '../services/freshMessages';
+import { sweepUploads, uploads } from '../services/uploads';
+import { friendly } from '../utils/errors';
+import { joinFirstPage, mergeMessages, mergeReactions, newClientId, nextToSend, outboxToMessage, validateBody } from '../services/chatLogic';
 import { loadCachedMessages, loadOutbox, saveCachedMessages, saveOutbox } from '../services/chatStorage';
-import type { ChatMessage, ChatOutboxItem, ChatReactionsMap, ChatReadState } from '../types/chat';
+import type { ChatMessage, ChatOutboxItem, ChatReactionsMap, ChatReadState, UploadSpec } from '../types/chat';
 import { CHAT_PAGE_SIZE } from '../types/chat';
 
 const MAX_AUTO_ATTEMPTS = 8;
+/** Al saltar a un mensaje viejo se piden bloques grandes: 5.000 mensajes son 13 consultas */
+const JUMP_PAGE = 400;
+const JUMP_MAX = 40;
+
+const stalled = (clientId: string) => uploads.state(clientId)?.stage === 'failed';
 
 export type ChatConnection = 'connecting' | 'online' | 'offline';
 
@@ -78,6 +86,9 @@ export function useChat(params: { coupleId: string; uid: string; partnerId: stri
       outboxRef.current = queued;
       outboxLoaded.current = true;
       setOutbox(queued);
+      void sweepUploads(queued.map((o) => o.clientId));
+      for (const o of queued) if (o.upload && !o.media && !o.failed) uploads.start(o);
+      if (queued.length) flushRef.current();
     })();
     return () => {
       cancelled = true;
@@ -85,6 +96,7 @@ export function useChat(params: { coupleId: string; uid: string; partnerId: stri
     };
   }, [uid, coupleId]);
 
+  const flushRef = useRef<() => void>(() => undefined);
   const updateOutbox = useCallback(
     (fn: (prev: ChatOutboxItem[]) => ChatOutboxItem[]) => {
       const next = fn(outboxRef.current);
@@ -101,7 +113,9 @@ export function useChat(params: { coupleId: string; uid: string; partnerId: stri
     for (const m of incoming) if (m.deletedAt) forgetMedia(m.clientId);
     // Lo confirmado sale de la cola
     const confirmed = new Set(incoming.filter((m) => m.senderId === uid).map((m) => m.clientId));
-    if (confirmed.size && outboxRef.current.some((o) => confirmed.has(o.clientId))) {
+    const done = outboxRef.current.filter((o) => confirmed.has(o.clientId));
+    if (done.length) {
+      done.forEach((o) => o.upload && uploads.drop(o));
       updateOutbox((prev) => prev.filter((o) => !confirmed.has(o.clientId)));
     }
   }, [uid, updateOutbox]);
@@ -128,7 +142,7 @@ export function useChat(params: { coupleId: string; uid: string; partnerId: stri
         msgs = await fetchPage(coupleId);
         if (!alive.current) return;
         // La primera página reemplaza la caché (podría tener mensajes borrados)
-        setServerMessages((prev) => mergeMessages(prev.filter((m) => m.createdAt < (msgs[msgs.length - 1]?.createdAt ?? 0)), msgs));
+        setServerMessages((prev) => joinFirstPage(prev, msgs, CHAT_PAGE_SIZE));
         setHasMore(msgs.length >= CHAT_PAGE_SIZE);
         const [states, hid, fav, myRead] = await Promise.all([
           fetchReadStates(coupleId),
@@ -165,7 +179,7 @@ export function useChat(params: { coupleId: string; uid: string; partnerId: stri
     } catch (e) {
       if (!alive.current) return;
       setLoadingInitial(false);
-      setError(serverRef.current.length ? null : 'No se pudo cargar la conversación. Revisa tu conexión.');
+      setError(serverRef.current.length ? null : friendly(e, 'No se pudo cargar la conversación. Inténtalo otra vez.'));
       setConnection('offline');
       retryLater.current();
     }
@@ -178,10 +192,14 @@ export function useChat(params: { coupleId: string; uid: string; partnerId: stri
     if (flushing.current || !outboxLoaded.current) return;
     flushing.current = true;
     try {
-      // En orden: así la pareja los recibe en el mismo orden en que se escribieron
-      for (const item of [...outboxRef.current].sort((a, b) => a.createdAt - b.createdAt)) {
-        if (item.failed || !alive.current) continue;
-        setSendingIds((s) => new Set(s).add(item.clientId));
+      // En orden: así la pareja los recibe en el mismo orden en que se escribieron. Se vuelve a mirar la
+      // cola en cada vuelta: lo escrito mientras se enviaba el anterior antes se quedaba esperando.
+      const tried = new Set<string>();
+      const next = () => nextToSend(outboxRef.current, tried, stalled);
+      for (let item = next(); item && alive.current; item = next()) {
+        const { clientId } = item;
+        tried.add(clientId);
+        setSendingIds((s) => new Set(s).add(clientId));
         try {
           const saved = await insertMessage(item);
           addServer([saved]);
@@ -192,8 +210,8 @@ export function useChat(params: { coupleId: string; uid: string; partnerId: stri
           const attempts = item.attempts + 1;
           updateOutbox((prev) =>
             prev.map((o) =>
-              o.clientId === item.clientId
-                ? { ...o, attempts, error: (e as Error).message, failed: rejected || attempts >= MAX_AUTO_ATTEMPTS }
+              o.clientId === clientId
+                ? { ...o, attempts, error: friendly(e), failed: rejected || attempts >= MAX_AUTO_ATTEMPTS }
                 : o,
             ),
           );
@@ -205,7 +223,7 @@ export function useChat(params: { coupleId: string; uid: string; partnerId: stri
         } finally {
           setSendingIds((s) => {
             const n = new Set(s);
-            n.delete(item.clientId);
+            n.delete(clientId);
             return n;
           });
         }
@@ -215,10 +233,41 @@ export function useChat(params: { coupleId: string; uid: string; partnerId: stri
     }
   }, [addServer, updateOutbox]);
 
+  flushRef.current = () => void flush();
+
+  // Las subidas siguen aunque se cierre esta pantalla; aquí solo se recogen sus resultados
+  useEffect(() => {
+    uploads.setOwner({
+      done: (clientId, media) => {
+        // Antes de leer la cola guardada no se toca: start() lo volverá a entregar
+        if (!outboxLoaded.current) return;
+        updateOutbox((prev) => prev.map((o) => (o.clientId === clientId ? { ...o, media, error: undefined } : o)));
+        void flush();
+      },
+      rejected: (clientId, message) => {
+        if (outboxLoaded.current)
+          updateOutbox((prev) => prev.map((o) => (o.clientId === clientId ? { ...o, failed: true, error: message } : o)));
+      },
+    });
+    // Si una foto del grupo se rinde, las que ya subieron dejan de esperarla
+    const unwatch = uploads.subscribe(() => {
+      const batch = nextToSend(outboxRef.current, new Set(), stalled)?.upload?.batch;
+      if (batch && outboxRef.current.some((o) => o.upload?.batch === batch && stalled(o.clientId))) void flush();
+    });
+    return () => {
+      unwatch();
+      uploads.setOwner(null);
+    };
+  }, [updateOutbox, flush]);
+
   // ─── Tiempo real (una sola suscripción por pantalla abierta) ──────────────
   useEffect(() => {
     const unsub = subscribeChat(coupleId, {
-      onMessage: (m) => addServer([m]),
+      onMessage: (m) => {
+        if (m.senderId !== uid && !m.deletedAt && Date.now() - m.createdAt < 60_000 && !serverRef.current.some((x) => x.id === m.id))
+          markFresh(m.clientId);
+        addServer([m]);
+      },
       onReaction: (messageId, userId, emoji) =>
         setReactions((prev) => {
           const forMsg = { ...(prev[messageId] ?? {}) };
@@ -234,7 +283,7 @@ export function useChat(params: { coupleId: string; uid: string; partnerId: stri
       onDisconnected: () => setConnection('offline'),
     });
     return unsub;
-  }, [coupleId, addServer, sync, flush]);
+  }, [coupleId, uid, addServer, sync, flush]);
 
   // Reintentos: solo si algo falló, cada vez más espaciados y nunca en segundo plano.
   // Al volver a la app o recuperar la red se intenta enseguida y la espera empieza de nuevo.
@@ -242,6 +291,7 @@ export function useChat(params: { coupleId: string; uid: string; partnerId: stri
     const now = () => {
       clearTimeout(retryTimer.current);
       failures.current = 0;
+      uploads.wake();
       void sync().then(flush);
     };
     retryLater.current = () => {
@@ -340,6 +390,7 @@ export function useChat(params: { coupleId: string; uid: string; partnerId: stri
         createdAt: Date.now(),
         attempts: 0,
       };
+      markFresh(item.clientId);
       updateOutbox((prev) => [...prev, item]);
       setTimeout(() => void flush(), 0);
       return null;
@@ -347,16 +398,47 @@ export function useChat(params: { coupleId: string; uid: string; partnerId: stri
     [coupleId, uid, updateOutbox, flush],
   );
 
+  /** Fotos y videos: aparecen enseguida en el chat y suben por su cuenta */
+  const sendFiles = useCallback(
+    (files: { body: string; upload: UploadSpec }[], replyToId: string | null) => {
+      const now = Date.now();
+      const items = files.map(({ body, upload }, i): ChatOutboxItem => ({
+        clientId: newClientId(),
+        coupleId,
+        senderId: uid,
+        body,
+        upload,
+        replyToId: i === 0 && replyToId && !replyToId.startsWith('local:') ? replyToId : null,
+        createdAt: now + i,
+        attempts: 0,
+      }));
+      items.forEach((o) => markFresh(o.clientId));
+      updateOutbox((prev) => [...prev, ...items]);
+      items.forEach((o) => uploads.start(o));
+    },
+    [coupleId, uid, updateOutbox],
+  );
+
   const retry = useCallback(
     (clientId: string) => {
-      updateOutbox((prev) => prev.map((o) => (o.clientId === clientId ? { ...o, failed: false, attempts: 0, error: undefined } : o)));
+      const item = outboxRef.current.find((o) => o.clientId === clientId);
+      if (!item) return;
+      // Si el servidor rechazó un archivo ya subido (pasaron horas), se sube otra vez
+      const again = !!item.upload && (!item.media || !!item.failed);
+      const next = { ...item, failed: false, attempts: 0, error: undefined, media: again ? undefined : item.media };
+      updateOutbox((prev) => prev.map((o) => (o.clientId === clientId ? next : o)));
+      if (again) return uploads.retry(next);
       setTimeout(() => void flush(), 0);
     },
     [updateOutbox, flush],
   );
 
   const discard = useCallback(
-    (clientId: string) => updateOutbox((prev) => prev.filter((o) => o.clientId !== clientId)),
+    (clientId: string) => {
+      const item = outboxRef.current.find((o) => o.clientId === clientId);
+      if (item?.upload) uploads.drop(item);
+      updateOutbox((prev) => prev.filter((o) => o.clientId !== clientId));
+    },
     [updateOutbox],
   );
 
@@ -379,24 +461,33 @@ export function useChat(params: { coupleId: string; uid: string; partnerId: stri
     }
   }, [coupleId, loadingOlder, hasMore, addServer, loadReactionsFor]);
 
-  /** Carga páginas antiguas hasta encontrar un mensaje (máx. 20 páginas = 1.000 mensajes). */
+  /** Carga lo que falte hasta encontrar un mensaje. Se pinta una sola vez, al final. */
   const ensureLoaded = useCallback(
-    async (id: string): Promise<boolean> => {
-      for (let i = 0; i < 20; i += 1) {
-        if (serverRef.current.some((m) => m.id === id)) return true;
-        const oldest = [...serverRef.current].reverse().find((m) => !m.id.startsWith('local:'));
-        if (!oldest) return false;
-        const page = await fetchPage(coupleId, oldest).catch(() => [] as ChatMessage[]);
-        if (!page.length) return false;
-        serverRef.current = mergeMessages(serverRef.current, page);
-        addServer(page);
-        void loadReactionsFor(page);
-        if (page.length < CHAT_PAGE_SIZE) {
-          setHasMore(false);
-          return page.some((m) => m.id === id);
+    async (id: string): Promise<'ready' | 'missing' | 'offline' | 'left'> => {
+      if (serverRef.current.some((m) => m.id === id)) return 'ready';
+      const found: ChatMessage[] = [];
+      let oldest = serverRef.current[serverRef.current.length - 1];
+      let result: 'ready' | 'missing' | 'offline' = 'missing';
+      for (let i = 0; i < JUMP_MAX && oldest; i += 1) {
+        let page: ChatMessage[];
+        try {
+          page = await fetchPage(coupleId, oldest, JUMP_PAGE);
+        } catch {
+          result = 'offline';
+          break;
         }
+        if (!alive.current) return 'left';
+        found.push(...page);
+        if (page.some((m) => m.id === id)) result = 'ready';
+        if (page.length < JUMP_PAGE) setHasMore(false);
+        if (result === 'ready' || page.length < JUMP_PAGE) break;
+        oldest = page[page.length - 1];
       }
-      return serverRef.current.some((m) => m.id === id);
+      if (found.length) {
+        addServer(found);
+        void loadReactionsFor(found);
+      }
+      return result;
     },
     [coupleId, addServer, loadReactionsFor],
   );
@@ -488,6 +579,8 @@ export function useChat(params: { coupleId: string; uid: string; partnerId: stri
   );
 
   const pendingCount = outbox.filter((o) => !o.failed).length;
+  /** Para avisar "enviando una foto…". Lo de una sola vez no se anuncia */
+  const uploading = outbox.find((o) => o.upload && !o.media && !o.failed && !o.upload.once)?.upload?.type ?? null;
 
   return {
     messages,
@@ -503,7 +596,9 @@ export function useChat(params: { coupleId: string; uid: string; partnerId: stri
     error,
     connection,
     pendingCount,
+    uploading,
     send,
+    sendFiles,
     retry,
     discard,
     loadOlder,

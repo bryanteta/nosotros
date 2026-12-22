@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { memo, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, Text, View } from 'react-native';
+import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, PixelRatio, Pressable, Text, View } from 'react-native';
 import Animated, { ZoomIn } from 'react-native-reanimated';
 import { useAuth } from '../../context/AuthContext';
 import { useCouple } from '../../context/CoupleContext';
@@ -29,6 +29,12 @@ export function PlayButton({
   const motion = useMotion();
   const status = state?.status;
   const icon = status === 'playing' ? 'pause' : status === 'error' ? 'refresh' : 'play';
+  // Al recorrer el historial el botón se vuelve a montar: ahí no se anima
+  const shown = useRef(icon);
+  const changed = shown.current !== icon;
+  useEffect(() => {
+    shown.current = icon;
+  }, [icon]);
   return (
     <Pressable
       onPress={onPress}
@@ -52,7 +58,7 @@ export function PlayButton({
         {status === 'loading' ? (
           <ActivityIndicator color={color} />
         ) : (
-          <Animated.View key={icon} entering={motion ? ZoomIn.duration(140) : undefined}>
+          <Animated.View key={icon} entering={motion && changed ? ZoomIn.duration(140) : undefined}>
             <Ionicons name={icon} size={size * 0.48} color={color} style={{ marginLeft: icon === 'play' ? 2 : 0 }} />
           </Animated.View>
         )}
@@ -71,6 +77,7 @@ export const VoiceMessage = memo(function VoiceMessage({
   receivedId,
   createdAt,
   mine,
+  author = mine ? 'me' : 'partner',
   accent,
   onLongPress,
 }: {
@@ -81,7 +88,9 @@ export const VoiceMessage = memo(function VoiceMessage({
   temporary: boolean;
   receivedId?: string;
   createdAt: number;
+  /** Sobre el color de mi burbuja (textos claros) */
   mine: boolean;
+  author?: 'me' | 'partner';
   /** Color de mi burbuja */
   accent: string;
   onLongPress: () => void;
@@ -103,7 +112,7 @@ export const VoiceMessage = memo(function VoiceMessage({
   const time = drag ?? state?.time ?? 0;
   const soft = mine ? 'rgba(255,255,255,0.8)' : colors.muted;
   const text = { color: soft, fontSize: 11.5, fontVariant: ['tabular-nums' as const] };
-  const face = mine ? userDoc : partner;
+  const face = author === 'me' ? userDoc : partner;
   return (
     <View style={{ width: 256, marginVertical: 4 }} className="flex-row items-center">
       <PlayButton
@@ -126,7 +135,7 @@ export const VoiceMessage = memo(function VoiceMessage({
           onDrag={setDrag}
           onLongPress={onLongPress}
         />
-        <View style={{ height: 20 }} className="mt-0.5 flex-row items-center justify-between">
+        <View style={{ height: 20 * Math.max(1, PixelRatio.getFontScale()) }} className="mt-0.5 flex-row items-center justify-between">
           {state?.status === 'error' ? (
             <Text style={[text, { color: mine ? '#FFE3E5' : colors.coral }]}>No se pudo abrir</Text>
           ) : state || drag !== null ? (

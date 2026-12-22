@@ -10,7 +10,8 @@
     "ios": "expo run:ios",
     "typecheck": "tsc --noEmit",
     "apk": "node scripts/build-apk.js",
-    "test": "jest"
+    "test": "jest",
+    "test:integracion": "jest --runInBand --forceExit --testMatch \"**/__integration__/*.integration.tsx\""
   },
   "dependencies": {
     "@expo-google-fonts/fraunces": "^0.4.1",

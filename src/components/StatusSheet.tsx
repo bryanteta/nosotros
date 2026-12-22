@@ -10,6 +10,7 @@ import { firstName } from '../utils/format';
 import { success, tapLight } from '../utils/haptics';
 import { BottomSheet } from './BottomSheet';
 import { Button, Chip, Input, Txt } from './ui';
+import { friendly } from '../utils/errors';
 
 function Option({ label, hint, value, onChange, disabled }: { label: string; hint: string; value: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
   const { colors } = useTheme();
@@ -63,7 +64,7 @@ function Editor({ onClose }: { onClose: () => void }) {
       success();
       onClose();
     } catch (e) {
-      Alert.alert(kind === 'save' ? 'No se pudo guardar' : 'No se pudo quitar', (e as Error).message);
+      Alert.alert(kind === 'save' ? 'No se pudo guardar' : 'No se pudo quitar', friendly(e));
       setBusy(null);
     }
   };

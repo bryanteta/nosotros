@@ -4,6 +4,7 @@
  */
 jest.mock('../services/supabase', () => ({ supabase: {} }));
 import * as current from '../services/chatLogic';
+import { buildGallery } from '../services/galleryLogic';
 import { createSigner } from '../services/signedUrls';
 import type { ChatMessage } from '../types/chat';
 
@@ -52,6 +53,14 @@ test('mensajes', () => {
     }
   }
   process.stdout.write(table.map((r) => JSON.stringify(r)).join('\n') + '\n');
+});
+
+test('galería y contador', () => {
+  const now = 1_700_000_000_000 + 5001 * 600_000;
+  const photos = talk(5000).map((m): ChatMessage => ({ ...m, type: 'image', media: { type: 'image', path: m.id } }));
+  process.stdout.write(
+    `5.000 fotos → filas de galería: ${time(() => buildGallery(photos, 'image', new Set(), 3, now))} ms · contador de nuevos: ${time(() => current.unseenCount(photos, 'a', 0))} ms\n`,
+  );
 });
 
 test('enlaces', async () => {

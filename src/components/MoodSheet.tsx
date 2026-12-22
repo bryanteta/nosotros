@@ -9,6 +9,7 @@ import { success } from '../utils/haptics';
 import { BottomSheet } from './BottomSheet';
 import { MoodGrid } from './MoodGrid';
 import { Button, Input, Txt } from './ui';
+import { friendly } from '../utils/errors';
 
 /** Bottom sheet rápido para actualizar el propio estado desde Inicio. */
 export function MoodSheet({ visible, onClose }: { visible: boolean; onClose: () => void }) {
@@ -33,7 +34,7 @@ export function MoodSheet({ visible, onClose }: { visible: boolean; onClose: () 
       success();
       onClose();
     } catch (e) {
-      Alert.alert('No se pudo actualizar', (e as Error).message);
+      Alert.alert('No se pudo actualizar', friendly(e));
     } finally {
       setSaving(false);
     }

@@ -2,7 +2,7 @@ import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
-import { Image, Pressable, Text, View } from 'react-native';
+import { Image, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import Svg, { Circle, Defs, RadialGradient, Stop } from 'react-native-svg';
 import Animated, {
   Easing,
@@ -123,6 +123,21 @@ function Halo() {
   );
 }
 
+/** Con letra grande o pantalla pequeña la parte central se desplaza en vez de encimarse */
+function Hero({ children }: { children: React.ReactNode }) {
+  const { height, fontScale } = useWindowDimensions();
+  if (fontScale <= 1.15 && height >= 700) return <View className="flex-1 items-center justify-center px-6">{children}</View>;
+  return (
+    <ScrollView
+      className="flex-1"
+      showsVerticalScrollIndicator={false}
+      contentContainerStyle={{ flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24, paddingVertical: 12 }}
+    >
+      {children}
+    </ScrollView>
+  );
+}
+
 export default function HomeScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const { userDoc } = useAuth();
@@ -189,10 +204,10 @@ export default function HomeScreen() {
           onPress={() => setCounterOpen(true)}
           accessibilityRole="button"
           accessibilityLabel={`${days} días juntos. Ver detalle`}
-          className="flex-row items-center rounded-full border border-line bg-card px-4 py-2 active:opacity-80 dark:border-line-dark dark:bg-card-dark"
+          className="mr-2 shrink flex-row items-center rounded-full border border-line bg-card px-4 py-2 active:opacity-80 dark:border-line-dark dark:bg-card-dark"
         >
           <Txt className="mr-1.5">❤️</Txt>
-          <Txt className="font-semibold">
+          <Txt className="shrink font-semibold" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
             {days === 0 ? 'Hoy empieza todo' : `${days.toLocaleString('es')} ${days === 1 ? 'día' : 'días'} juntos`}
           </Txt>
         </Pressable>
@@ -228,7 +243,7 @@ export default function HomeScreen() {
       <NotificationPrompt />
 
       {/* Protagonista: avatar de la pareja */}
-      <View className="flex-1 items-center justify-center px-6">
+      <Hero>
         <Animated.View entering={enterUp(0)} className="items-center">
           <Txt variant="overline" tone="muted">
           {partner ? `${partnerName} se siente` : 'Conectando con tu pareja…'}
@@ -294,7 +309,7 @@ export default function HomeScreen() {
             </View>
           </View>
         </Animated.View>
-      </View>
+      </Hero>
 
       {/* Cuenta atrás del próximo plan */}
       {nextEvent ? (

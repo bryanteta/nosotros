@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Alert,
   Image,
@@ -14,9 +14,10 @@ import { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import { Ionicons } from '@expo/vector-icons';
 import * as Picker from 'expo-image-picker';
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
-import {
-  requestRecordingPermissionsAsync,
-} from 'expo-audio';
+import { requestRecordingPermissionsAsync } from 'expo-audio';
+import type { UploadSpec } from '../../types/chat';
+import { friendly } from '../../utils/errors';
+import { allow } from '../../utils/permissions';
 import { deleteAsync } from 'expo-file-system/legacy';
 import { useAppLock } from '../../context/AppLockContext';
 import { useTheme } from '../../context/ThemeContext';
@@ -24,7 +25,7 @@ import { BottomSheet } from '../BottomSheet';
 import { DatePickerField } from '../DatePickerField';
 import { Button, Txt } from '../ui';
 import { supabase } from '../../services/supabase';
-import { upload, type Media } from '../../services/chatMedia';
+import { MAX_BYTES } from '../../services/chatMedia';
 import { WallpaperEditor } from './Wallpaper';
 import {wallpaper,type Wallpaper} from '../../services/chatStyle';
 import { VideoCover } from './MediaView';
@@ -43,6 +44,8 @@ export const themes = [
 export const StyleContext = React.createContext({
   color: themes[0][1],
   size: 16,
+  /** Animaciones permitidas (preferencia propia y del sistema) */
+  motion: true,
 });
 export const gestures = [
   '💋 Un beso para ti',
@@ -54,13 +57,11 @@ export const gestures = [
 ];
 type Asset = {
   uri: string;
-  type: Media['type'];
+  type: UploadSpec['type'];
   duration?: number;
   width?: number;
 };
-type Signal=(activity:import('../../services/chatPresence').Activity|null)=>void;
 type Props = {
-  signal:Signal;
   onPanel:(open:boolean)=>void;
   uid: string;
   couple: string;
@@ -74,7 +75,9 @@ type Props = {
   name: string;
   index: number;
   size: number;
-  send: (body: string, attachment?: Awaited<ReturnType<typeof upload>>) => void;
+  send: (body: string) => void;
+  /** Las fotos y videos suben desde la conversación, no desde este panel */
+  sendFiles: (files: { body: string; upload: UploadSpec }[]) => void;
   scheduled: () => void;
 };
 type Plan = { id: string; body: string; due_at: string };
@@ -227,15 +230,6 @@ export function ChatTools(props: Props) {
   const [hours, setHours] = useState<number | null>(null);
   const { quality } = useMediaSettings();
   const [hd, setHd] = useState(quality === 'hd');
-  const [progress, setProgress] = useState<number | null>(null);
-  const uploading=progress===null?null:files[0]?.type;
-  useEffect(()=>{
-    if(!uploading||once)return;
-    props.signal(uploading);
-    const t=setInterval(()=>props.signal(uploading),3000);
-    return ()=>{clearInterval(t);props.signal(null)};
-  },[uploading,once,props.signal]);
-  const abort = useRef<AbortController | null>(null);
   const [date, setDate] = useState(new Date());
   const [time, setTime] = useState('20:00');
   const [plans, setPlans] = useState<Plan[]>([]);
@@ -251,13 +245,11 @@ export function ChatTools(props: Props) {
   };
   const close = () => {
     if (working) return;
-    abort.current?.abort();
     setPanel('');
     setFiles([]);
     setCaption('');
     setOnce(false);
   };
-  useEffect(() => () => abort.current?.abort(), []);
   async function pick(mode: 'image' | 'video' | 'both') {
     try {
       let result: Picker.ImagePickerResult;
@@ -269,18 +261,25 @@ export function ChatTools(props: Props) {
           quality: 1,
         });
       } else {
-        if (!(await Picker.requestCameraPermissionsAsync()).granted)
-          throw Error('Permite usar la cámara desde Ajustes.');
-        if (mode === 'video' && !(await requestRecordingPermissionsAsync()).granted)
-          throw Error('Permite grabar audio para el video.');
+        if (!(await allow('camera', Picker.requestCameraPermissionsAsync))) return;
+        if (mode === 'video' && !(await allow('mic', requestRecordingPermissionsAsync))) return;
         result = await Picker.launchCameraAsync({
           mediaTypes: mode === 'video' ? ['videos'] : ['images'],
           quality: 1,
         });
       }
       if (result.canceled) return;
-      const selected = result.assets.slice(0, 10).map((a): Asset => {
-        if (a.type === 'video' && !/\.(mov|mp4)$/i.test(a.uri)) throw Error('Elige videos MP4 o MOV.');
+      const heavy = (a: Picker.ImagePickerAsset) => a.type === 'video' && (a.fileSize ?? 0) > MAX_BYTES;
+      const odd = (a: Picker.ImagePickerAsset) => a.type === 'video' && !/\.(mov|mp4)$/i.test(a.uri);
+      const usable = result.assets.filter((a) => !heavy(a) && !odd(a));
+      // Un archivo que no sirve no impide enviar los demás
+      const why = [
+        result.assets.some(heavy) && 'Los videos pueden pesar hasta 50 MB.',
+        result.assets.some(odd) && 'Los videos deben ser MP4 o MOV.',
+      ].filter(Boolean);
+      if (why.length) Alert.alert(usable.length ? 'Algunos archivos no se añadieron' : 'No se puede enviar', why.join('\n'));
+      if (!usable.length) return;
+      const selected = usable.slice(0, 10).map((a): Asset => {
         return {
           uri: a.uri,
           type: a.type === 'video' ? 'video' : 'image',
@@ -292,60 +291,22 @@ export function ChatTools(props: Props) {
       setHd(quality === 'hd');
       setPanel('preview');
     } catch (e) {
-      Alert.alert('Adjuntar', (e as Error).message);
+      Alert.alert('No se pudo adjuntar', friendly(e));
     }
   }
-  async function submit() {
-    if (abort.current) return;
-    const controller = new AbortController();
-    abort.current = controller;
-    try {
-      for (const asset of files) {
-        setProgress(0);
-        let uri = asset.uri;
-        const { width, compress } = PHOTO_PRESETS[hd ? 'hd' : quality === 'hd' ? 'standard' : quality];
-        if (asset.type === 'image')
-          uri = (
-            await manipulateAsync(uri, (asset.width || 0) > width ? [{ resize: { width } }] : [], {
-              format: SaveFormat.JPEG,
-              compress,
-            })
-          ).uri;
-        try {
-          const attached = await upload(
-            uri,
-            asset.type,
-            props.couple,
-            props.uid,
-            controller.signal,
-            setProgress,
-            asset.duration,
-            once,
-          );
-          if (controller.signal.aborted) return;
-          props.send(
-            once
-              ? '① ' + { image: 'Foto', voice: 'Audio', video: 'Video' }[asset.type]
-              : caption.trim() ||
-                  {
-                    image: '📷 Foto',
-                    video: '🎥 Video',
-                    voice: '🎙 Nota de voz',
-                  }[asset.type],
-            attached,
-          );
-          setFiles((prev) => prev.slice(1));
-        } finally {
-          if (uri !== asset.uri) void deleteAsync(uri, { idempotent: true }).catch(() => {});
-        }
-      }
-      close();
-    } catch (e) {
-      if (!controller.signal.aborted) Alert.alert('Reintentar envío', (e as Error).message);
-    } finally {
-      abort.current = null;
-      setProgress(null);
-    }
+  function submit() {
+    const batch = String(Date.now());
+    const { width: maxWidth, compress } = PHOTO_PRESETS[hd ? 'hd' : quality === 'hd' ? 'standard' : quality];
+    props.sendFiles(
+      files.map(({ uri, type, duration, width }, i) => ({
+        body: once
+          ? '① ' + { image: 'Foto', video: 'Video' }[type]
+          : // La descripción va una vez, con el primer archivo
+            (i === 0 && caption.trim()) || { image: '📷 Foto', video: '🎥 Video' }[type],
+        upload: { uri, type, duration, width, maxWidth, compress, once, batch },
+      })),
+    );
+    close();
   }
   async function list() {
     const { data, error } = await supabase
@@ -810,7 +771,7 @@ export function ChatTools(props: Props) {
                     key={f.uri}
                     accessibilityLabel={'Ver archivo ' + (i + 1)}
                     onPress={() => {
-                      if (progress === null) setFiles([f, ...files.filter((_, j) => j !== i)]);
+                      setFiles([f, ...files.filter((_, j) => j !== i)]);
                     }}
                     className="mr-2"
                   >
@@ -833,6 +794,16 @@ export function ChatTools(props: Props) {
                 ))}
               </ScrollView>
             )}
+            {files.length > 1 && (
+              <Button
+                title="Quitar este archivo"
+                variant="ghost"
+                size="sm"
+                icon="trash-outline"
+                className="mb-2"
+                onPress={() => setFiles(files.slice(1))}
+              />
+            )}
             {files.some((f) => f.type === 'image') && (
               <Toggle
                 icon="sparkles-outline"
@@ -851,32 +822,23 @@ export function ChatTools(props: Props) {
                   : 'Desaparece después de que tu pareja lo abra'
               }
               value={once}
-              change={() => {
-                if (progress === null) setOnce(!once);
-              }}
+              change={() => setOnce(!once)}
             />
             {!once && (
               <TextInput
                 style={field}
                 value={caption}
-                editable={progress === null}
                 onChangeText={setCaption}
                 maxLength={2000}
                 placeholder="Añade una descripción…"
                 placeholderTextColor={colors.muted}
               />
             )}
-            {progress !== null && (
-              <View className="my-2 h-2 overflow-hidden rounded-full bg-line dark:bg-line-dark">
-                <View className="h-2 rounded-full bg-teal dark:bg-teal-dark" style={{ width: `${progress}%` }} />
-              </View>
-            )}
             <View className="mt-2 flex-row">
               <Button title="Cancelar" variant="outline" onPress={close} className="mr-2 flex-1" />
               <Button
-                title={progress === null ? (files.length > 1 ? 'Enviar ' + files.length : 'Enviar') : progress + ' %'}
+                title={files.length > 1 ? 'Enviar ' + files.length : 'Enviar'}
                 icon="send"
-                loading={progress !== null && progress === 0}
                 onPress={submit}
                 className="flex-[2]"
               />

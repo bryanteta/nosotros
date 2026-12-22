@@ -15,7 +15,7 @@
 
 ## Prueba de aceptación
 
-- En el chat pulsa **+**. Selecciona hasta diez archivos. Revisa cada vista previa, alterna entre estándar y HD, interrumpe la red durante un video grande y cancela otra subida. En archivos de más de 6 MiB se reanuda por bloques durante la sesión con reintentos limitados. Cerrar la app requiere volver a elegir el archivo.
+- En el chat pulsa **+**. Selecciona hasta diez archivos. Revisa cada vista previa, alterna entre estándar y HD, interrumpe la red durante un video grande y cancela otra subida. En archivos de más de 6 MiB se reanuda por bloques durante la sesión con reintentos limitados. Si se cierra la app, el archivo sigue en la cola y se envía al abrir el chat; solo hay que elegirlo otra vez si el sistema borró la copia.
 - Graba una nota pulsando o manteniendo el botón. Desliza a la izquierda para cancelar o hacia arriba para seguir grabando. Comprueba pausa, escucha previa, velocidad y el límite de cinco minutos.
 - En una foto, video o audio activa **①** antes de enviar. El receptor confirma la apertura. El emisor y otras cuentas no pueden descargarlo. Comprueba que dos intentos simultáneos solo entregan un archivo y que el visor se cierra al salir o al terminar la reproducción. El cliente borra el archivo temporal al cerrar y limpia residuos al arrancar.
 - La autorización se consume antes de descargar. Una interrupción puede perderla. La marca «Abierto» indica autorización, no reproducción completa. Una sola apertura limita descargas en la app, sin impedir que un dispositivo modificado o una cámara externa haga una copia. No hay cifrado de extremo a extremo.

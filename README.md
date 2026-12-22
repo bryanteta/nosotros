@@ -120,4 +120,5 @@ También en Ajustes → **Privacidad y seguridad**. Todo menos las notificacione
 
 ## Documentos
 - [CHANGELOG.md](CHANGELOG.md): qué cambió.
+- [PRUEBAS.md](PRUEBAS.md): qué se probó, con qué resultado y qué falta.
 - [ROADMAP.md](ROADMAP.md): qué falta, por fases.

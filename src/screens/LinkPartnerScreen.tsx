@@ -10,6 +10,7 @@ import { useTheme } from '../context/ThemeContext';
 import { linkWithCode } from '../services/db';
 import { firstName, formatInviteCode, normalizeInviteCode } from '../utils/format';
 import { success, warning } from '../utils/haptics';
+import { friendly } from '../utils/errors';
 
 export default function LinkPartnerScreen() {
   const { userDoc, signOutUser } = useAuth();
@@ -28,7 +29,7 @@ export default function LinkPartnerScreen() {
       success();
     } catch (e) {
       warning();
-      setError((e as Error).message);
+      setError(friendly(e));
     } finally {
       setLinking(false);
     }

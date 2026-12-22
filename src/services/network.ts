@@ -14,10 +14,13 @@ let online: boolean | undefined;
 const back = new Set<() => void>();
 
 function read(s: NetworkT.NetworkState) {
+  const before = kind;
   kind =
     s.type === 'WIFI' || s.type === 'ETHERNET' ? 'wifi' : s.type === 'CELLULAR' ? 'mobile' : 'unknown';
   const now = s.isConnected ?? undefined;
-  const returned = online === false && now === true;
+  // Al pasar de WiFi a datos las conexiones abiertas se pierden aunque nunca se vea "sin red"
+  const switched = before !== 'unknown' && kind !== 'unknown' && before !== kind;
+  const returned = now === true && (online === false || switched);
   online = now;
   if (returned) back.forEach((l) => l());
 }
@@ -28,7 +31,7 @@ if (Network) {
 }
 
 export const networkKind = () => kind;
-/** Avisa cuando vuelve la conexión */
+/** Avisa cuando vuelve la conexión o cambia entre WiFi y datos */
 export function onBackOnline(listener: () => void) {
   back.add(listener);
   return () => void back.delete(listener);

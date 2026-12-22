@@ -18,6 +18,7 @@ import { formatRelative, tsToDate } from '../utils/date';
 import { firstName } from '../utils/format';
 import { success, tapHeavy, tapMedium } from '../utils/haptics';
 import { useNow } from '../utils/hooks';
+import { friendly } from '../utils/errors';
 
 export default function PokesScreen() {
   const { userDoc } = useAuth();
@@ -79,7 +80,7 @@ export default function PokesScreen() {
       setSentKey(key);
       if (type === 'custom') setCustom('');
     } catch (e) {
-      Alert.alert('No se pudo enviar', (e as Error).message);
+      Alert.alert('No se pudo enviar', friendly(e));
     } finally {
       setSending(null);
     }

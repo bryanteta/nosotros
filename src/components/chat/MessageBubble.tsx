@@ -1,7 +1,7 @@
 import { StickerMessage } from './Stickers';
 import { Ionicons } from '@expo/vector-icons';
-import React, { memo, useCallback, useEffect, useMemo, useRef } from 'react';
-import { Animated, Linking, PanResponder, Pressable, Text, View } from 'react-native';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, Easing, Linking, PanResponder, Pressable, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { splitLinks } from '../../services/chatLogic';
 import type { ChatDisplayStatus, ChatMessage } from '../../types/chat';
@@ -34,6 +34,8 @@ interface Props {
   onPressQuote: (m: ChatMessage) => void;
   onPressFailed: (m: ChatMessage) => void;
   onPressReactions: (m: ChatMessage) => void;
+  onRetry: (m: ChatMessage) => void;
+  onCancelUpload: (m: ChatMessage) => void;
 }
 
 import Motion, { ZoomIn } from 'react-native-reanimated';
@@ -42,6 +44,9 @@ import { Attachment } from './MediaView';
 import { VoiceMessage } from './VoiceMessage';
 import { VOICE_BODY } from '../../services/voicePlayer';
 import { StyleContext, gestures } from './ChatTools';
+import { PendingMedia } from './PendingMedia';
+import { Reactions } from './Reactions';
+import { takeFresh } from '../../services/freshMessages';
 
 function MessageBubbleBase(props: Props) {
   const { message: m, mine, status, groupStart, groupEnd, reactions, quoted, favorite, highlighted } = props;
@@ -80,6 +85,15 @@ function MessageBubbleBase(props: Props) {
     [dx],
   );
 
+  const style = React.useContext(StyleContext);
+  // Entrada discreta, solo de lo que se acaba de enviar o recibir
+  const [live] = useState(() => takeFresh(m.clientId));
+  const enter = useRef(new Animated.Value(live && style.motion ? 0 : 1)).current;
+  useEffect(() => {
+    if (live && style.motion)
+      Animated.timing(enter, { toValue: 1, duration: 220, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+  }, []);
+
   // Resaltado temporal al saltar a este mensaje
   const flash = useRef(new Animated.Value(0)).current;
   useEffect(() => {
@@ -94,7 +108,6 @@ function MessageBubbleBase(props: Props) {
   const reactionList = reactions ? Object.values(reactions) : [];
   const textColor = mine ? '#FFFFFF' : colors.ink;
   const metaColor = mine ? 'rgba(255,255,255,0.78)' : colors.muted;
-  const style = React.useContext(StyleContext);
   const bubbleBg = mine ? style.color : colors.card;
 
   const radius = {
@@ -130,12 +143,20 @@ function MessageBubbleBase(props: Props) {
 
       <Animated.View
         {...responder.panHandlers}
-        style={{ transform: [{ translateX: dx }], alignItems: mine ? 'flex-end' : 'flex-start', paddingHorizontal: 12 }}
+        style={{
+          opacity: enter,
+          transform: [
+            { translateX: dx },
+            { translateY: enter.interpolate({ inputRange: [0, 1], outputRange: [14, 0] }) },
+          ],
+          alignItems: mine ? 'flex-end' : 'flex-start',
+          paddingHorizontal: 12,
+        }}
       >
         <Pressable
           onLongPress={() => props.onLongPress(m)}
           delayLongPress={280}
-          onPress={m.status === 'failed' ? () => props.onPressFailed(m) : undefined}
+          onPress={m.status === 'failed' && !m.upload ? () => props.onPressFailed(m) : undefined}
           accessibilityLabel={a11y}
           accessibilityHint="Mantén presionado para responder, reaccionar y más opciones"
           style={{ maxWidth: '82%' }}
@@ -177,6 +198,9 @@ function MessageBubbleBase(props: Props) {
             </Pressable>
           ) : null}
 
+          {m.upload && m.status !== 'sent' ? (
+            <PendingMedia message={m} onRetry={props.onRetry} onCancel={props.onCancelUpload} onLongPress={hold} />
+          ) : null}
           {!deleted && m.media && m.status === 'sent' && (m.media.once?<Once message={m} mine={mine}/>:m.type !== 'voice' && <Attachment media={m.media} temporary={!!m.expiresAt} receivedId={mine ? undefined : m.id}/>)}
           {!deleted && m.type === 'voice' && m.media && !m.media.once ? (
             <VoiceMessage
@@ -193,7 +217,7 @@ function MessageBubbleBase(props: Props) {
             />
           ) : null}
           {!deleted && m.type==='text' && gestures.includes(m.body || '') &&
-            <Motion.Text entering={ZoomIn.springify()} style={{fontSize:40,textAlign:'center'}}>{m.body?.split(' ')[0]}</Motion.Text>}
+            <Motion.Text entering={live && style.motion ? ZoomIn.springify() : undefined} style={{fontSize:40,textAlign:'center'}}>{m.body?.split(' ')[0]}</Motion.Text>}
           {deleted ? (
             <View className="flex-row items-center">
               <Ionicons name="ban-outline" size={14} color={colors.muted} />
@@ -223,38 +247,15 @@ function MessageBubbleBase(props: Props) {
             {favorite ? <Ionicons name="star" size={11} color={metaColor} style={{ marginRight: 4 }} /> : null}
             {m.editedAt && !deleted ? <Text style={{ color: metaColor, fontSize: 11, marginRight: 4 }}>Editado</Text> : null}
             <Text style={{ color: deleted ? colors.muted : metaColor, fontSize: 11 }}>{time}</Text>
-            {mine && status && !deleted ? <MessageStatus status={status} onBubble /> : null}
+            {mine && status && !deleted ? <MessageStatus status={status} onBubble motion={style.motion} /> : null}
           </View>
-          {m.status === 'failed' ? (
+          {m.status === 'failed' && !m.upload ? (
             <Text style={{ color: '#FFE3E5', fontSize: 11, marginTop: 2 }}>Toca para reintentar</Text>
           ) : null}
           </View>
         </Pressable>
 
-        {reactionList.length ? (
-          <Pressable
-            onPress={() => props.onPressReactions(m)}
-            accessibilityLabel={`Reacciones: ${reactionList.join(' ')}`}
-            style={{
-              position: 'absolute',
-              bottom: -12,
-              [mine ? 'right' : 'left']: 22,
-              flexDirection: 'row',
-              backgroundColor: colors.card,
-              borderColor: colors.line,
-              borderWidth: 1,
-              borderRadius: 999,
-              paddingHorizontal: 6,
-              paddingVertical: 1,
-            }}
-          >
-            {reactionList.map((e, i) => (
-              <Text key={i} style={{ fontSize: 13 }}>
-                {e}
-              </Text>
-            ))}
-          </Pressable>
-        ) : null}
+        <Reactions list={reactionList} mine={mine} motion={style.motion} onPress={() => props.onPressReactions(m)} />
       </Animated.View>
     </Animated.View>
   );

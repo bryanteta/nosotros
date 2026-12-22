@@ -39,6 +39,22 @@ export interface ChatMessage {
   deletedAt: number | null;
   status: ChatLocalStatus;
   error?: string;
+  /** Foto o video mío que todavía no se confirma */
+  upload?: UploadSpec;
+}
+
+/** Archivo elegido que hay que preparar y subir antes de enviar su mensaje */
+export interface UploadSpec {
+  uri: string;
+  type: 'image' | 'video';
+  duration?: number;
+  width?: number;
+  /** Compresión de fotos: ancho máximo y calidad */
+  maxWidth?: number;
+  compress?: number;
+  once: boolean;
+  /** Elegidos juntos: se envían en el orden elegido */
+  batch?: string;
 }
 
 /** Mensaje en la cola de salida (se guarda en el teléfono hasta confirmarse). */
@@ -52,6 +68,7 @@ export interface ChatOutboxItem {
   attempts: number;
   sticker?: string;
   media?: import('../services/chatMedia').Media;
+  upload?: UploadSpec;
   error?: string;
   /** true cuando el servidor lo rechazó por un motivo que no se arregla reintentando solo */
   failed?: boolean;

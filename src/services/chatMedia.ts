@@ -21,6 +21,10 @@ export type Media = {
   wave?: string;
 };
 export const bucket = 'chat-private';
+export const MAX_BYTES = 50 * 1024 * 1024;
+/** El archivo ya había llegado y solo se perdió la respuesta: el reintento cuenta como subido */
+const already = (status: number, body: string) =>
+  (status === 400 || status === 409) && /duplicate|already exists/i.test(body);
 export const MINI_WIDTH = 480;
 export const MINI_COMPRESS = 0.6;
 export const miniPath = (path: string) => path.replace(/\.[a-z0-9]+$/i, '-mini.jpg');
@@ -46,7 +50,7 @@ async function sendMini(uri: string, path: string, session: Session): Promise<bo
         'Content-Type': 'image/jpeg',
       },
     });
-    return res.status >= 200 && res.status < 300;
+    return (res.status >= 200 && res.status < 300) || already(res.status, res.body);
   } catch {
     return false;
   } finally {
@@ -63,9 +67,11 @@ export async function upload(
   progress: (percent: number) => void,
   duration?: number,
   once = false,
+  /** El mismo id en cada reintento: no se duplican archivos ni mensajes */
+  clientId = newClientId(),
 ) {
   const info = await FS.getInfoAsync(uri);
-  if (!info.exists || !info.size || info.size > 50 * 1024 * 1024)
+  if (!info.exists || !info.size || info.size > MAX_BYTES)
     throw Error('Elige un archivo válido de hasta 50 MB.');
   const {
     data: { session },
@@ -73,7 +79,6 @@ export async function upload(
   if (signal.aborted || session?.user.id !== uid) throw Error('Sesión interrumpida.');
   const ext = type === 'image' ? 'jpg' : type === 'voice' ? 'm4a' : /\.mov$/i.test(uri) ? 'mov' : 'mp4';
   const mime = { jpg: 'image/jpeg', mov: 'video/quicktime', mp4: 'video/mp4', m4a: 'audio/mp4' }[ext];
-  const clientId = newClientId();
   const path = couple + '/' + uid + '/' + clientId + '.' + ext;
   let cover: string | undefined;
   if (type === 'video' && !once) {
@@ -128,6 +133,7 @@ export async function upload(
       },
     });
     const location = creation.headers.get('location');
+    if (!creation.ok && already(creation.status, await creation.text())) return await attached();
     if (!creation.ok || !location) throw Error('No se pudo iniciar la subida.');
     const url = new URL(location, endpoint);
     if (url.origin !== new URL(endpoint).origin || !url.pathname.startsWith('/storage/v1/upload/resumable/'))
@@ -182,7 +188,7 @@ export async function upload(
   signal.addEventListener('abort', cancel);
   try {
     const result = await task.uploadAsync();
-    if (!result || result.status < 200 || result.status >= 300)
+    if (!result || ((result.status < 200 || result.status >= 300) && !already(result.status, result.body)))
       throw Error('No se pudo subir. Revisa la conexión y el almacenamiento.');
     return await attached();
   } finally {

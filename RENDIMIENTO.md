@@ -36,7 +36,7 @@ No hay medidas equivalentes de la versión anterior en el teléfono, así que es
 
 ## Sin medir
 
-- Batería, y la fluidez de la versión anterior para comparar.
+- Batería. La comparación de fluidez con la versión anterior, con datos inventados, está en [PRUEBAS.md](PRUEBAS.md).
 - FlashList: no se añadió porque no hay una medición en teléfono que demuestre una mejora sobre la lista actual.
 
 ## Cómo funciona

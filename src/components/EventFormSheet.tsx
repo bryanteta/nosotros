@@ -13,6 +13,7 @@ import { success } from '../utils/haptics';
 import { BottomSheet } from './BottomSheet';
 import { DatePickerField } from './DatePickerField';
 import { Button, Chip, Input, Txt } from './ui';
+import { friendly } from '../utils/errors';
 
 const QUICK_TIMES = ['09:00', '12:00', '18:00', '20:00'];
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -84,7 +85,7 @@ export function EventFormSheet({
       success();
       onClose();
     } catch (e) {
-      Alert.alert('No se pudo guardar', (e as Error).message);
+      Alert.alert('No se pudo guardar', friendly(e));
     } finally {
       setSaving(false);
     }

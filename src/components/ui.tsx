@@ -44,7 +44,9 @@ export function Txt({
   className = '',
   ...rest
 }: TextProps & { variant?: TxtVariant; tone?: TxtTone; className?: string }) {
-  return <Text className={`${VARIANT_CLASS[variant]} ${TONE_CLASS[tone]} ${className}`} {...rest} />;
+  // Los títulos ya son grandes: con letra grande del sistema crecen menos para no partir la pantalla
+  const cap = variant === 'display' || variant === 'title' ? 1.25 : undefined;
+  return <Text maxFontSizeMultiplier={cap} className={`${VARIANT_CLASS[variant]} ${TONE_CLASS[tone]} ${className}`} {...rest} />;
 }
 
 // ─── Contenedores ───────────────────────────────────────────────────────────
@@ -141,14 +143,14 @@ export function Button({
       onPress={onPress}
       disabled={inactive}
       accessibilityRole="button"
-      className={`flex-row items-center justify-center rounded-lg ${size === 'md' ? 'h-12 px-5' : 'h-9 px-3'} ${BUTTON_CLASS[variant]} ${inactive ? 'opacity-50' : ''} ${className}`}
+      className={`flex-row items-center justify-center rounded-lg ${size === 'md' ? 'min-h-[48px] px-5 py-1' : 'min-h-[36px] px-3 py-1'} ${BUTTON_CLASS[variant]} ${inactive ? 'opacity-50' : ''} ${className}`}
     >
       {loading ? (
         <ActivityIndicator color={fg} />
       ) : (
         <>
           {icon ? <Ionicons name={icon} size={size === 'md' ? 18 : 15} color={fg} style={{ marginRight: 6 }} /> : null}
-          <Text style={{ color: fg }} className={`${size === 'md' ? 'text-[15px]' : 'text-[13px]'} font-semibold`}>
+          <Text maxFontSizeMultiplier={1.25} style={{ color: fg }} className={`${size === 'md' ? 'text-[15px]' : 'text-[13px]'} shrink text-center font-semibold`}>
             {title}
           </Text>
         </>

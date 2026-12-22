@@ -16,6 +16,7 @@ import { useCouple } from '../context/CoupleContext';
 import { firstName } from '../utils/format';
 import { success, tapLight } from '../utils/haptics';
 import { Card, Divider, Txt } from './ui';
+import { friendly } from '../utils/errors';
 
 /** Ajustes → Privacidad y seguridad: bloqueo con huella, rostro o código del teléfono */
 export function PrivacySecurityCard() {
@@ -45,7 +46,7 @@ export function PrivacySecurityCard() {
       await updateNotificationPrivacy(userDoc.uid, level);
       if (!silent) tapLight();
     } catch (e) {
-      if (!silent) Alert.alert('No se pudo guardar', (e as Error).message);
+      if (!silent) Alert.alert('No se pudo guardar', friendly(e));
     } finally {
       setSavingNotif(false);
     }
@@ -68,7 +69,7 @@ export function PrivacySecurityCard() {
         if (next && !userDoc?.notificationPrivacy) void saveNotif('generic', true);
       }
     } catch (e) {
-      Alert.alert('No se pudo guardar', (e as Error).message);
+      Alert.alert('No se pudo guardar', friendly(e));
     } finally {
       setWorking(false);
     }
@@ -128,7 +129,7 @@ export function PrivacySecurityCard() {
                 onPress={() => {
                   if (active) return;
                   tapLight();
-                  setTimeoutSeconds(o.value).catch((e: Error) => Alert.alert('No se pudo guardar', e.message));
+                  setTimeoutSeconds(o.value).catch((e: Error) => Alert.alert('No se pudo guardar', friendly(e)));
                 }}
                 accessibilityRole="radio"
                 accessibilityState={{ selected: active }}
@@ -161,7 +162,7 @@ export function PrivacySecurityCard() {
           value={privacy.hideInRecents}
           onValueChange={(v) => {
             tapLight();
-            setPrivacy({ hideInRecents: v }).catch((e: Error) => Alert.alert('No se pudo guardar', e.message));
+            setPrivacy({ hideInRecents: v }).catch((e: Error) => Alert.alert('No se pudo guardar', friendly(e)));
           }}
           trackColor={{ true: colors.teal, false: colors.line }}
           thumbColor="#FFFFFF"
@@ -190,7 +191,7 @@ export function PrivacySecurityCard() {
             onPress={() => {
               if (active) return;
               tapLight();
-              setPrivacy({ capture: o.value }).catch((e: Error) => Alert.alert('No se pudo guardar', e.message));
+              setPrivacy({ capture: o.value }).catch((e: Error) => Alert.alert('No se pudo guardar', friendly(e)));
             }}
             accessibilityRole="radio"
             accessibilityState={{ selected: active }}

@@ -14,10 +14,14 @@ import type {
   UserDoc,
 } from '../types';
 import { firstName } from '../utils/format';
+import { AppState } from 'react-native';
+import { retryDelay } from './backoff';
+import { onBackOnline } from './network';
 import { parseNotificationPrivacy, redactNotification } from './notificationPrivacy';
 import { parseCaptureProtection, type CaptureProtection } from './appLockLogic';
 import { ts } from '../utils/ts';
 import { CATEGORY_OUTSIDE, type PushResult, sendDataPush, sendPushNotification } from './notifications';
+import { readRow, saveRow } from './profileCache';
 import { supabase } from './supabase';
 
 export type Unsubscribe = () => void;
@@ -128,11 +132,19 @@ function live<T>(
   load: () => Promise<T>,
   onData: (data: T) => void,
   onError: ErrorHandler,
+  /** Copia del teléfono: se muestra enseguida y la reemplaza lo que llegue del servidor */
+  saved?: () => Promise<T | null>,
 ): Unsubscribe {
   let alive = true;
+  let fresh = false;
+  if (saved)
+    void saved().then((data) => {
+      if (alive && !fresh && data) onData(data);
+    });
   let timer: ReturnType<typeof setTimeout> | undefined;
   let running = false;
   let again = false;
+  let failures = 0;
 
   const run = async () => {
     if (running) {
@@ -142,9 +154,16 @@ function live<T>(
     running = true;
     try {
       const data = await load();
-      if (alive) onData(data);
+      if (!alive) return;
+      fresh = true;
+      failures = 0;
+      onData(data);
     } catch (e) {
-      if (alive) onError(e as Error);
+      if (!alive) return;
+      onError(e as Error);
+      // Antes solo se volvía a pedir si el canal en vivo se reconectaba
+      failures += 1;
+      if (alive && AppState.currentState === 'active') schedule(retryDelay(failures));
     } finally {
       running = false;
       if (again && alive) {
@@ -153,15 +172,16 @@ function live<T>(
       }
     }
   };
-  const schedule = () => {
+  const schedule = (ms = 120) => {
     if (timer) clearTimeout(timer);
-    timer = setTimeout(run, 120);
+    timer = setTimeout(run, ms);
   };
+  const offOnline = onBackOnline(() => failures && schedule());
 
   channelSeq += 1;
   const channel = supabase
     .channel(`${table}-${channelSeq}`)
-    .on('postgres_changes', { event: '*', schema: 'public', table, filter }, schedule)
+    .on('postgres_changes', { event: '*', schema: 'public', table, filter }, () => schedule())
     .subscribe((status) => {
       // Al (re)conectar puede que nos hayamos perdido cambios
       if (status === 'SUBSCRIBED') schedule();
@@ -170,6 +190,7 @@ function live<T>(
 
   return () => {
     alive = false;
+    offOnline();
     if (timer) clearTimeout(timer);
     void supabase.removeChannel(channel);
   };
@@ -177,8 +198,11 @@ function live<T>(
 
 // ─── Usuarios ───────────────────────────────────────────────────────────────
 
+async function profileRow(uid: string): Promise<Row | null> {
+  return check(await supabase.from('profiles').select('*').eq('id', uid).maybeSingle());
+}
 export async function getProfile(uid: string): Promise<UserDoc | null> {
-  const data = check(await supabase.from('profiles').select('*').eq('id', uid).maybeSingle());
+  const data = await profileRow(uid);
   return data ? toUser(data) : null;
 }
 
@@ -187,7 +211,26 @@ export function subscribeUser(
   onData: (user: UserDoc | null) => void,
   onError: ErrorHandler = logError('usuario'),
 ): Unsubscribe {
-  return live('profiles', `id=eq.${uid}`, () => getProfile(uid), onData, onError);
+  let alive = true;
+  const stop = live(
+    'profiles',
+    `id=eq.${uid}`,
+    async () => {
+      const row = await profileRow(uid);
+      if (alive) saveRow('profiles', row, uid);
+      return row ? toUser(row) : null;
+    },
+    onData,
+    onError,
+    async () => {
+      const row = await readRow('profiles', uid);
+      return row ? toUser(row) : null;
+    },
+  );
+  return () => {
+    alive = false;
+    stop();
+  };
 }
 
 const savedTokens = new Map<string, string>();
@@ -231,16 +274,26 @@ export function subscribeCouple(
   onData: (couple: CoupleDoc | null) => void,
   onError: ErrorHandler = logError('pareja'),
 ): Unsubscribe {
-  return live(
+  let alive = true;
+  const stop = live(
     'couples',
     `id=eq.${coupleId}`,
     async () => {
       const data = check(await supabase.from('couples').select('*').eq('id', coupleId).maybeSingle());
+      if (alive) saveRow('couples', data, coupleId);
       return data ? toCouple(data) : null;
     },
     onData,
     onError,
+    async () => {
+      const row = await readRow('couples', coupleId);
+      return row ? toCouple(row) : null;
+    },
   );
+  return () => {
+    alive = false;
+    stop();
+  };
 }
 
 /** Devuelve mi código de invitación (lo crea si no hay). */

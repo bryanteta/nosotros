@@ -64,6 +64,8 @@ function TabItem({
         ) : null}
       </Animated.View>
       <Text
+        numberOfLines={1}
+        maxFontSizeMultiplier={1.15}
         style={{ color: focused ? colors.teal : colors.muted }}
         className={`mt-0.5 text-[11px] ${focused ? 'font-bold' : 'font-medium'}`}
       >
@@ -120,6 +122,8 @@ export function TabBar({ state, navigation }: BottomTabBarProps) {
                 <Ionicons name={focused ? cfg.active : cfg.icon} size={24} color={focused ? '#FFFFFF' : colors.teal} />
               </View>
               <Text
+                numberOfLines={1}
+                maxFontSizeMultiplier={1.15}
                 style={{ color: focused ? colors.teal : colors.muted }}
                 className={`mt-1 text-[11px] ${focused ? 'font-bold' : 'font-medium'}`}
               >

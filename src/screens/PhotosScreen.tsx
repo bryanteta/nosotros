@@ -23,8 +23,10 @@ import { ImagePicker } from '../utils/optionalNative';
 import type { InstantPhoto } from '../types';
 import { daysBetween, formatRelative, tsToDate } from '../utils/date';
 import { firstName } from '../utils/format';
+import { openSettings } from '../utils/permissions';
 import { success, tapLight, tapMedium } from '../utils/haptics';
 import { useCaptureGuard } from '../hooks/useCaptureGuard';
+import { friendly } from '../utils/errors';
 
 const SCREEN_W = Dimensions.get('window').width;
 const VIEWFINDER = SCREEN_W - 40;
@@ -140,7 +142,7 @@ export default function PhotosScreen() {
     tapLight();
     setReactId(null);
     togglePhotoReaction({ coupleId: couple.coupleId, photo, user: userDoc, partner, emoji }).catch((e: Error) =>
-      Alert.alert('No se pudo reaccionar', e.message),
+      Alert.alert('No se pudo reaccionar', friendly(e)),
     );
   };
 
@@ -151,18 +153,18 @@ export default function PhotosScreen() {
       const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 1 });
       if (!res.canceled && res.assets[0]?.uri) setCaptured(res.assets[0].uri);
     } catch (e) {
-      Alert.alert('No se pudo abrir la galería', (e as Error).message);
+      Alert.alert('No se pudo abrir la galería', friendly(e));
     }
   };
 
   const save = async (photo: InstantPhoto) => {
     setSaving(true);
     try {
-      await saveToGallery(photo.imageUrl);
+      if (!(await saveToGallery(photo.imageUrl))) return;
       success();
       Alert.alert('Guardada', 'La foto está en tu galería 📥');
     } catch (e) {
-      Alert.alert('No se pudo guardar', (e as Error).message);
+      Alert.alert('No se pudo guardar', friendly(e));
     } finally {
       setSaving(false);
     }
@@ -177,7 +179,7 @@ export default function PhotosScreen() {
         style: 'destructive',
         onPress: () => {
           setViewer(null);
-          deleteInstantPhoto(couple.coupleId, photo).catch((e: Error) => Alert.alert('No se pudo borrar', e.message));
+          deleteInstantPhoto(couple.coupleId, photo).catch((e: Error) => Alert.alert('No se pudo borrar', friendly(e)));
         },
       },
     ]);
@@ -210,7 +212,7 @@ export default function PhotosScreen() {
       const photo = await cameraRef.current.takePictureAsync({ quality: 0.85 });
       if (photo?.uri) setCaptured(photo.uri);
     } catch (e) {
-      Alert.alert('No se pudo tomar la foto', (e as Error).message);
+      Alert.alert('No se pudo tomar la foto', friendly(e));
     } finally {
       setTaking(false);
     }
@@ -229,7 +231,7 @@ export default function PhotosScreen() {
       success();
       discard();
     } catch (e) {
-      Alert.alert('No se pudo enviar', (e as Error).message);
+      Alert.alert('No se pudo enviar', friendly(e));
     } finally {
       setUploading(false);
     }
@@ -253,9 +255,11 @@ export default function PhotosScreen() {
         <View className="items-center px-8">
           <Ionicons name="camera-outline" size={40} color={colors.muted} />
           <Txt className="mt-3 text-center" tone="muted">
-            Necesitamos tu permiso para usar la cámara y enviar fotos instantáneas.
+            {permission.canAskAgain
+              ? 'Necesitamos tu permiso para usar la cámara y enviar fotos instantáneas.'
+              : 'La cámara está desactivada. Actívala en Ajustes → Permisos.'}
           </Txt>
-          <Button title="Permitir cámara" size="sm" onPress={requestPermission} className="mt-4" />
+          <Button title={permission.canAskAgain ? 'Permitir cámara' : 'Abrir ajustes'} size="sm" onPress={permission.canAskAgain ? requestPermission : openSettings} className="mt-4" />
         </View>
       );
     }

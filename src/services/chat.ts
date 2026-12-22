@@ -23,6 +23,8 @@ export type Unsubscribe = () => void;
 
 const MS = (iso: string | null | undefined) => (iso ? Date.parse(iso) : null);
 const ISO = (ms: number) => new Date(ms).toISOString();
+/** PostgreSQL conserva microsegundos que Date.parse descarta al leer el mensaje */
+const endOfMs = (ms: number) => ISO(ms).replace('Z', '999Z');
 
 /** Error del servidor que no se arregla reintentando (permiso, validación…). */
 export class ChatRejectedError extends Error {}
@@ -63,19 +65,21 @@ const MESSAGE_COLUMNS = '*' as const;
 // ─── Mensajes ───────────────────────────────────────────────────────────────
 
 /** Página de mensajes más nuevos primero. `before` = el más antiguo que ya tengo. */
-export async function fetchPage(coupleId: string, before?: ChatMessage | null): Promise<ChatMessage[]> {
+export async function fetchPage(
+  coupleId: string,
+  before?: ChatMessage | null,
+  size = CHAT_PAGE_SIZE,
+): Promise<ChatMessage[]> {
   let q = supabase
     .from('chat_messages')
     .select(MESSAGE_COLUMNS)
     .eq('couple_id', coupleId)
     .order('created_at', { ascending: false })
     .order('id', { ascending: false })
-    .limit(CHAT_PAGE_SIZE);
-  if (before) {
-    // Cursor (created_at, id): sin saltos ni repetidos aunque dos mensajes compartan hora
-    const at = ISO(before.createdAt);
-    q = q.or(`created_at.lt.${at},and(created_at.eq.${at},id.lt.${before.id})`);
-  }
+    .limit(size);
+  // Incluye el milisegundo completo del último: PostgreSQL guarda microsegundos que aquí se pierden y
+  // los mensajes programados comparten hora. Los repetidos los descarta mergeMessages.
+  if (before) q = q.lte('created_at', endOfMs(before.createdAt));
   const { data, error } = await q;
   if (error) fail(error, 'cargar mensajes');
   return (data ?? []).map(toMessage);
@@ -179,8 +183,51 @@ export async function setFavorite(uid: string, id: string, on: boolean): Promise
   if (error && error.code !== '23505') fail(error, 'favorito');
 }
 
+/** Un día del calendario del teléfono: from incluido, to excluido */
+export interface Day {
+  from: number;
+  to: number;
+}
+
+/** Primer mensaje de ese día o, si no hubo, el más cercano antes o después */
+export async function messageNear(coupleId: string, day: Day, visible: (m: ChatMessage) => boolean) {
+  const ask = async (from: number | null, to: number | null, ascending: boolean) => {
+    let q = supabase.from('chat_messages').select(MESSAGE_COLUMNS).eq('couple_id', coupleId).is('deleted_at', null);
+    if (from !== null) q = q.gte('created_at', ISO(from));
+    if (to !== null) q = q.lt('created_at', ISO(to));
+    const { data, error } = await q.order('created_at', { ascending }).limit(20);
+    if (error) fail(error, 'buscar');
+    return (data ?? []).map(toMessage).find(visible) ?? null;
+  };
+  const exact = await ask(day.from, day.to, true);
+  if (exact) return { message: exact, exact: true };
+  const [before, after] = await Promise.all([ask(null, day.from, false), ask(day.to, null, true)]);
+  const near = !before || (after && after.createdAt - day.to < day.from - before.createdAt) ? after : before;
+  return near ? { message: near, exact: false } : null;
+}
+
+export type GalleryKind = 'image' | 'video' | 'voice' | 'link';
+/**
+ * Página de la galería, de lo más nuevo a lo más viejo. Nunca incluye eliminados ni archivos de una
+ * sola vez; los temporales vencidos no los entrega la base de datos (RLS).
+ */
+export async function fetchGallery(coupleId: string, kind: GalleryKind, before: number | null, size: number) {
+  let q = supabase
+    .from('chat_messages')
+    .select(MESSAGE_COLUMNS)
+    .eq('couple_id', coupleId)
+    .eq('once_only', false)
+    .is('deleted_at', null)
+    .eq('message_type', kind === 'link' ? 'text' : kind);
+  if (kind === 'link') q = q.or('body.ilike.*http*,body.ilike.*www.*');
+  if (before !== null) q = q.lte('created_at', endOfMs(before));
+  const { data, error } = await q.order('created_at', { ascending: false }).order('id', { ascending: false }).limit(size);
+  if (error) fail(error, 'galería');
+  return (data ?? []).map(toMessage);
+}
+
 /** Busca texto en la conversación (respeta eliminados y ocultos; RLS respeta la pareja). */
-export async function searchMessages(coupleId: string, query: string, ids?: string[], mediaOnly = false): Promise<ChatMessage[]> {
+export async function searchMessages(coupleId: string, query: string, ids?: string[], mediaOnly = false, day?: Day | null): Promise<ChatMessage[]> {
   let q = supabase
     .from('chat_messages')
     .select(MESSAGE_COLUMNS)
@@ -190,6 +237,7 @@ export async function searchMessages(coupleId: string, query: string, ids?: stri
     .limit(60);
 
   if(mediaOnly) q=q.neq('message_type','text');
+  if (day) q = q.gte('created_at', ISO(day.from)).lt('created_at', ISO(day.to));
   const text = query.trim().replace(/[%_\\,()]/g, ' ');
   if (text) q = q.ilike('body', `%${text}%`);
   if (ids) {
@@ -207,6 +255,23 @@ export async function fetchReactions(coupleId: string, messageIds: string[]): Pr
   const ids = messageIds.filter((id) => !id.startsWith('local:'));
   const map: ChatReactionsMap = {};
   if (!ids.length) return map;
+  // Saltar muy atrás trae cientos de mensajes: pedir las de toda la pareja son 1 o 2 consultas, no decenas
+  if (ids.length > 240) {
+    const wanted = new Set(ids);
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await supabase
+        .from('chat_reactions')
+        .select('message_id, user_id, emoji')
+        .eq('couple_id', coupleId)
+        .not('emoji', 'is', null)
+        .order('message_id')
+        .order('user_id')
+        .range(from, from + 999);
+      if (error) fail(error, 'reacciones');
+      for (const r of data ?? []) if (wanted.has(r.message_id)) (map[r.message_id] ??= {})[r.user_id] = r.emoji;
+      if ((data?.length ?? 0) < 1000) return map;
+    }
+  }
   for (let offset=0;offset<ids.length;offset+=80) {
     const { data, error } = await supabase
       .from('chat_reactions')
@@ -260,8 +325,6 @@ export async function fetchReadStates(coupleId: string): Promise<ChatReadState[]
  * 0 = se cerró; undefined = no cambia.
  */
 export async function markChat(deliveredMs: number | null, readMs: number | null, activeSeconds?: number): Promise<void> {
-  // PostgreSQL conserva microsegundos que Date.parse descarta al leer el mensaje.
-  const endOfMs=(ms:number)=>ISO(ms).replace('Z','999Z');
   const { error } = await supabase.rpc('chat_mark', {
     delivered_until: deliveredMs ? endOfMs(deliveredMs) : null,
     read_until: readMs ? endOfMs(readMs) : null,

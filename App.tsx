@@ -24,8 +24,9 @@ void clearInterruptedViews().catch(()=>{});
 configureNotifications();
 
 export default function App() {
-  const [fontsLoaded] = useFonts({ Fraunces_600SemiBold, Fraunces_700Bold });
-  if (!fontsLoaded) return null;
+  const [fontsLoaded, fontsFailed] = useFonts({ Fraunces_600SemiBold, Fraunces_700Bold });
+  // Si la letra no carga se usa la del sistema: antes la app se quedaba en blanco
+  if (!fontsLoaded && !fontsFailed) return null;
 
   return (
     <ErrorBoundary>
@@ -36,9 +37,11 @@ export default function App() {
               <CoupleProvider>
                 <PresenceProvider><StatusProvider><ChatUnreadProvider>
                   <RootNavigator />
-                  <PokeToast />
-                  <ActivityToast />
-                  <OutsideAlert />
+                  <ErrorBoundary area="los avisos" fallback={null}>
+                    <PokeToast />
+                    <ActivityToast />
+                    <OutsideAlert />
+                  </ErrorBoundary>
                 </ChatUnreadProvider></StatusProvider></PresenceProvider>
               </CoupleProvider>
             </AuthProvider>

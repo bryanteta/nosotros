@@ -22,6 +22,7 @@ import {
 } from '../utils/date';
 import { firstName } from '../utils/format';
 import { tapLight, warning } from '../utils/haptics';
+import { friendly } from '../utils/errors';
 
 const SCREEN_WIDTH = Dimensions.get('window').width;
 
@@ -183,7 +184,7 @@ export default function CalendarScreen() {
                 });
               }
             })
-            .catch((e: Error) => Alert.alert('No se pudo eliminar', e.message)),
+            .catch((e: Error) => Alert.alert('No se pudo eliminar', friendly(e))),
       },
     ]);
   };

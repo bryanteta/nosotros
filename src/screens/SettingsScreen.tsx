@@ -22,6 +22,7 @@ import { migrateBase64Photos, notifyPartner, unlinkCouple, updateAnniversary, up
 import { formatLongDate, tsToDate } from '../utils/date';
 import { firstName, formatInviteCode } from '../utils/format';
 import { success, tapLight, warning } from '../utils/haptics';
+import { friendly } from '../utils/errors';
 
 function CardHeader({ icon, color, title }: { icon: React.ComponentProps<typeof Ionicons>['name']; color: string; title: string }) {
   return (
@@ -54,7 +55,7 @@ export default function SettingsScreen() {
           notifyPartner({ sender: userDoc, partner, kind: 'anniversary', emoji: '💞', title: 'cambió la fecha de su aniversario', body: formatLongDate(date) });
         }
       })
-      .catch((e: Error) => Alert.alert('No se pudo guardar la fecha', e.message));
+      .catch((e: Error) => Alert.alert('No se pudo guardar la fecha', friendly(e)));
   };
 
   const confirmUnlink = () => {
@@ -71,7 +72,7 @@ export default function SettingsScreen() {
           onPress: () =>
             unlinkCouple(userDoc.uid, couple.coupleId)
               .then(clearLocalChat)
-              .catch((e: Error) => Alert.alert('Error', e.message)),
+              .catch((e: Error) => Alert.alert('Error', friendly(e))),
         },
       ],
     );
@@ -98,7 +99,7 @@ export default function SettingsScreen() {
                   if (userDoc && couple) await unlinkCouple(userDoc.uid, couple.coupleId);
                   await deleteAccount();
                 } catch (e) {
-                  Alert.alert('No se pudo eliminar la cuenta', (e as Error).message);
+                  Alert.alert('No se pudo eliminar la cuenta', friendly(e));
                 }
               },
             },
@@ -115,7 +116,7 @@ export default function SettingsScreen() {
       success();
       Alert.alert('Listo', n ? `Se pasaron ${n} fotos a la nube.` : 'No había fotos viejas por pasar.');
     } catch (e) {
-      Alert.alert('No se pudieron pasar las fotos', (e as Error).message);
+      Alert.alert('No se pudieron pasar las fotos', friendly(e));
     } finally {
       setMigrating(false);
     }
@@ -183,10 +184,10 @@ export default function SettingsScreen() {
             hitSlop={8}
             accessibilityRole="button"
             accessibilityLabel={`Perfil de ${firstName(partner?.displayName)}`}
-            className="flex-row items-center active:opacity-70"
+            className="mr-3 shrink flex-row items-center active:opacity-70"
           >
             <Ionicons name="checkmark-circle" size={18} color={colors.success} />
-            <Txt tone="muted" className="ml-1.5">
+            <Txt tone="muted" className="ml-1.5 shrink">
               Vinculado con {firstName(partner?.displayName)}
             </Txt>
             <Ionicons name="chevron-forward" size={15} color={colors.muted} />
@@ -290,7 +291,7 @@ export default function SettingsScreen() {
                 notifyPartner({ sender: userDoc, partner, kind: 'avatar', emoji: '✨', title: 'tiene nuevo look', body: 'Toca para ver su nuevo avatar' });
                 setAvatarOpen(false);
               })
-              .catch((e: Error) => Alert.alert('Error', e.message));
+              .catch((e: Error) => Alert.alert('Error', friendly(e)));
           }}
         />
       </BottomSheet>

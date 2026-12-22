@@ -1,13 +1,13 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import { MediaLibrary } from '../utils/optionalNative';
+import { allow } from '../utils/permissions';
 
 export const canSaveToGallery = (): boolean => MediaLibrary !== null;
 
-/** Guarda una foto (URL de Cloudinary o data URI) en el carrete del teléfono. */
-export async function saveToGallery(url: string): Promise<void> {
+/** Guarda una foto (URL de Cloudinary o data URI) en el carrete del teléfono. false si no dio permiso. */
+export async function saveToGallery(url: string): Promise<boolean> {
   if (!MediaLibrary) throw new Error('Instala la versión nueva de la app (APK) para guardar fotos.');
-  const perm = await MediaLibrary.requestPermissionsAsync(true);
-  if (!perm.granted) throw new Error('Necesitamos permiso para guardar en tu galería.');
+  if (!(await allow('gallery', () => MediaLibrary!.requestPermissionsAsync(true)))) return false;
 
   const target = `${FileSystem.cacheDirectory}nosotros-${Date.now()}.jpg`;
   if (url.startsWith('data:')) {
@@ -23,4 +23,5 @@ export async function saveToGallery(url: string): Promise<void> {
   }
   await MediaLibrary.saveToLibraryAsync(target);
   FileSystem.deleteAsync(target, { idempotent: true }).catch(() => undefined);
+  return true;
 }

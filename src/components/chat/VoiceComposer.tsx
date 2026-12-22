@@ -26,6 +26,8 @@ import { clock } from '../../services/clock';
 import { seekVoice, stopVoice, toggleVoice, useVoice, VOICE_BODY, type VoiceTrack } from '../../services/voicePlayer';
 import { useVoiceSettings } from '../../services/voiceSettings';
 import { CANCEL_PX, dragAction, encodeWave, level, LOCK_PX, MAX_SECONDS, MIN_SECONDS, waveLevels } from '../../services/voiceWave';
+import { friendly } from '../../utils/errors';
+import { allow } from '../../utils/permissions';
 import { tapLight } from '../../utils/haptics';
 import { Txt } from '../ui';
 import { PlayButton } from './VoiceMessage';
@@ -166,12 +168,11 @@ export function VoiceComposer({
       if (!current()) return;
       try {
         if (!(await getRecordingPermissionsAsync()).granted) {
-          const { granted } = await requestRecordingPermissionsAsync();
+          const granted = await allow('mic', requestRecordingPermissionsAsync);
           if (!alive.current) return;
           if (current()) go('idle');
           // El permiso interrumpe el gesto: no se graba sin que el dedo siga ahí
           if (granted) tell('Listo. Mantén pulsado para grabar');
-          else Alert.alert('Micrófono desactivado', 'Permite el micrófono desde los Ajustes del teléfono.');
           return;
         }
         await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true, interruptionMode: 'doNotMix' });
@@ -274,7 +275,7 @@ export function VoiceComposer({
       quiet();
       // La grabación se conserva para volver a intentarlo
       go('review');
-      if (alive.current && !controller.signal.aborted) Alert.alert('No se envió', (e as Error).message);
+      if (alive.current && !controller.signal.aborted) Alert.alert('No se envió', friendly(e) + ' La grabación sigue aquí.');
     } finally {
       abort.current = null;
     }

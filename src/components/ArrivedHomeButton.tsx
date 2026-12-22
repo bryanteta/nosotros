@@ -9,6 +9,7 @@ import { sendArrivedHome } from '../services/db';
 import { firstName } from '../utils/format';
 import { success, tapHeavy } from '../utils/haptics';
 import { Txt } from './ui';
+import { friendly } from '../utils/errors';
 
 const COOLDOWN_MS = 10_000;
 
@@ -41,7 +42,7 @@ export function ArrivedHomeButton({ variant = 'card' }: { variant?: 'card' | 'co
       success();
       setSent(true);
     } catch (e) {
-      Alert.alert('No se pudo avisar', (e as Error).message);
+      Alert.alert('No se pudo avisar', friendly(e));
     } finally {
       setSending(false);
     }

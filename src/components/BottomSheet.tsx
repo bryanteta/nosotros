@@ -64,7 +64,7 @@ export function BottomSheet({
             <View className="mb-3 h-1.5 w-11 self-center rounded-full bg-line dark:bg-line-dark" />
             {title ? (
               <View className="mb-4 flex-row items-center justify-between">
-                <Txt variant="title">{title}</Txt>
+                <Txt variant="title" className="mr-3 flex-1">{title}</Txt>
                 <Pressable
                   onPress={onClose}
                   hitSlop={12}

@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import React, { memo, useEffect, useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Pressable, Text, View, useWindowDimensions } from 'react-native';
 import Animated, {
   cancelAnimation,
   Easing,
@@ -61,10 +61,12 @@ export function OnlineDot({ on }: { on: boolean }) {
 export const StatusLine = memo(function StatusLine({ state }: { state: HeaderState }) {
   const { colors } = useTheme();
   const motion = useMotion();
+  // Alto fijo, pero según la letra del teléfono: con letra grande se cortaba
+  const height = 18 * Math.max(1, useWindowDimensions().fontScale);
   const color = state.tone === 'alert' ? colors.coral : state.tone === 'live' ? colors.teal : colors.muted;
   return (
     <View
-      style={{ height: 18, overflow: 'hidden' }}
+      style={{ height, overflow: 'hidden' }}
       accessible
       accessibilityLiveRegion="polite"
       accessibilityLabel={state.label}
@@ -73,7 +75,7 @@ export const StatusLine = memo(function StatusLine({ state }: { state: HeaderSta
         key={state.key}
         entering={motion ? FadeInDown.duration(200) : undefined}
         exiting={motion ? FadeOutUp.duration(140) : undefined}
-        style={{ position: 'absolute', left: 0, right: 0, height: 18, flexDirection: 'row', alignItems: 'center' }}
+        style={{ position: 'absolute', left: 0, right: 0, height, flexDirection: 'row', alignItems: 'center' }}
       >
         {state.key === 'recording' ? <Ionicons name="mic" size={12} color={color} style={{ marginRight: 3 }} /> : null}
         <Text style={{ fontSize: 12, lineHeight: 17, color, flexShrink: 1 }} numberOfLines={1}>

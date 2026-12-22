@@ -43,6 +43,7 @@ export interface Activity {
 }
 import { useAuth } from './AuthContext';
 import { useAppLock } from './AppLockContext';
+import { friendly } from '../utils/errors';
 
 /** Mi aviso de "estoy afuera" en curso. */
 export interface OutsideState {
@@ -155,7 +156,7 @@ export function CoupleProvider({ children }: { children: React.ReactNode }) {
         if (!cancelled) setPendingCode(code);
       })
       .catch((e: Error) => {
-        if (!cancelled) setPendingError(e.message);
+        if (!cancelled) setPendingError(friendly(e));
       });
     return () => {
       cancelled = true;
@@ -374,7 +375,7 @@ export function CoupleProvider({ children }: { children: React.ReactNode }) {
       if (!res.ok) throw new Error(res.error ?? 'No se pudo enviar la alarma.');
     } catch (e) {
       if (outsideRef.current?.startedAt === startedAt) {
-        setOutsideState({ startedAt, attempts: 1, status: 'error', error: (e as Error).message });
+        setOutsideState({ startedAt, attempts: 1, status: 'error', error: friendly(e) });
       }
       return;
     }
