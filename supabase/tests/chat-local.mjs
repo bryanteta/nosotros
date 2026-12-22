@@ -40,6 +40,9 @@ create schema cron;create function cron.schedule(text,text,text) returns int lan
   const minis=readFileSync('supabase/migrations/20261224_007_miniatures.sql','utf8');
   await exec(minis);
   await exec(minis);
+  const info=readFileSync('supabase/migrations/20261225_008_message_info.sql','utf8');
+  await exec(info);
+  await exec(info);
   await exec(`create schema vault;create table vault.secrets(name text,decrypted_secret text);
 create view vault.decrypted_secrets as select * from vault.secrets;
 create function vault.create_secret(secret text,label text) returns void language sql as $$ insert into vault.secrets values(label,secret) $$;`);

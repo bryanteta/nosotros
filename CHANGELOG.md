@@ -1,5 +1,13 @@
 # Changelog
 
+## Información de mensajes
+
+- Mantén pulsado un mensaje propio → Información: vista previa, estado y horas de envío, entrega, lectura, apertura o reproducción y edición.
+- Horas del servidor, una sola vez por evento. Lo anterior a esta versión aparece como no disponible.
+- Ajuste "Confirmaciones de lectura y reproducción" en Privacidad y avisos, aplicado en la base de datos.
+- `active_until` deja de ser visible para la pareja.
+- Requiere la migración 008 antes de publicar la app.
+
 ## Presencia del chat
 
 - Encabezado de alto fijo con un solo estado a la vez, transición suave y punto verde sobre el avatar.

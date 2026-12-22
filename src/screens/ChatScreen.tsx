@@ -32,6 +32,7 @@ import {Backdrop} from '../components/chat/Wallpaper';
 import {readWallpaper,type Wallpaper} from '../services/chatStyle';
 import { ChatTools, themes, StyleContext } from '../components/chat/ChatTools';
 import { BottomSheet } from '../components/BottomSheet';
+import { MessageInfoSheet } from '../components/chat/MessageInfoSheet';
 import { DateSeparator, UnreadSeparator } from '../components/chat/ChatParts';
 import { ChatSearchSheet } from '../components/chat/ChatSearchSheet';
 import { ChatSettingsSheet } from '../components/chat/ChatSettingsSheet';
@@ -103,6 +104,8 @@ function ChatView({
   const focused = useIsFocused() && presence.active;
   const shelf = useStickers(uid,coupleId,focused);
   const [selected, setSelected] = useState<ChatMessage | null>(null);
+  // Por clientId: el id cambia cuando un mensaje pendiente se confirma
+  const [infoFor, setInfoFor] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -409,10 +412,28 @@ function ChatView({
   };
 
   useEffect(()=>{if(selected?.expiresAt&&!chat.byId.has(selected.id))setSelected(null);},[selected,chat.byId]);
+  const infoMessage = useMemo(
+    () => (infoFor && chat.messages.find((m) => m.clientId === infoFor && m.senderId === uid && !m.deletedAt)) || null,
+    [infoFor, chat.messages, uid],
+  );
+  useEffect(() => {
+    // Se eliminó o caducó con la hoja abierta
+    if (infoFor && !infoMessage) setInfoFor(null);
+  }, [infoFor, infoMessage]);
   const actionsFor = (m: ChatMessage): MessageAction[] => {
     const close = () => setSelected(null);
     const mine = m.senderId === uid;
     const out: MessageAction[] = [];
+    const info: MessageAction = {
+      key: 'info',
+      label: 'Información',
+      icon: 'information-circle-outline',
+      run: () => {
+        close();
+        setTimeout(() => setInfoFor(m.clientId), 300);
+      },
+    };
+    if (mine && m.status !== 'sent') out.push(info);
     if (m.status === 'failed' || m.status === 'pending') {
       out.push({ key: 'retry', label: 'Reintentar ahora', icon: 'refresh', run: () => { close(); chat.retry(m.clientId); } });
       out.push({ key: 'discard', label: 'Descartar', icon: 'trash-outline', danger: true, run: () => { close(); chat.discard(m.clientId); } });
@@ -421,6 +442,7 @@ function ChatView({
     if (m.status !== 'sent') return out;
     if (!m.deletedAt) {
       out.push({ key: 'reply', label: 'Responder', icon: 'arrow-undo-outline', run: () => { close(); startReply(m); } });
+      if (mine) out.push(info);
       if(canMakeSticker(m)) out.push({key:'createSticker',label:'Crear sticker',icon:'cut-outline',run:()=>{
         close(); setTimeout(()=>shelf.open(m.media!.path),300);
       }});
@@ -768,6 +790,8 @@ function ChatView({
         }}
         onClose={() => setSelected(null)}
       />
+
+      <MessageInfoSheet message={infoMessage} partnerState={chat.partnerState} onClose={() => setInfoFor(null)} />
 
       <BottomSheet visible={menuOpen} onClose={() => setMenuOpen(false)}>
         {[

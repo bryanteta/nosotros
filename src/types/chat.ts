@@ -70,6 +70,8 @@ export interface ChatPreferences {
   vibrate: boolean;
   /** ms; Infinity = silenciado indefinidamente; null = sin silenciar */
   mutedUntil: number | null;
+  /** Compartir cuándo leo y reproduzco (lo aplica el servidor) */
+  shareReceipts: boolean;
 }
 
 export const DEFAULT_CHAT_PREFERENCES: ChatPreferences = {
@@ -78,6 +80,7 @@ export const DEFAULT_CHAT_PREFERENCES: ChatPreferences = {
   sound: true,
   vibrate: true,
   mutedUntil: null,
+  shareReceipts: true,
 };
 
 /** reacciones[messageId][userId] = emoji */

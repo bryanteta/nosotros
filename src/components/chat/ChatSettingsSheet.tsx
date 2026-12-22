@@ -2,7 +2,7 @@ import { usePresence } from '../../context/PresenceContext';
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, Switch, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
-import { fetchPreferences, savePreferences } from '../../services/chat';
+import { fetchPreferences, savePreferences, saveShareReceipts } from '../../services/chat';
 import { type ChatPreferences, DEFAULT_CHAT_PREFERENCES } from '../../types/chat';
 import { BottomSheet } from '../BottomSheet';
 import { Txt } from '../ui';
@@ -24,13 +24,18 @@ export function ChatSettingsSheet({ visible, uid, onClose }: { visible: boolean;
   const [prefs, setPrefs] = useState<ChatPreferences>(DEFAULT_CHAT_PREFERENCES);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [known, setKnown] = useState(false);
 
   useEffect(() => {
     if (!visible) return;
     setLoading(true);
     setError(null);
+    setKnown(false);
     fetchPreferences(uid)
-      .then(setPrefs)
+      .then((p) => {
+        setPrefs(p);
+        setKnown(true);
+      })
       .catch(() => setError('No se pudieron cargar tus preferencias.'))
       .finally(() => setLoading(false));
   }, [visible, uid]);
@@ -42,6 +47,15 @@ export function ChatSettingsSheet({ visible, uid, onClose }: { visible: boolean;
     setError(null);
     savePreferences(uid, next).catch(() => {
       setPrefs(prev);
+      setError('No se guardó el cambio. Revisa tu conexión.');
+    });
+  };
+
+  const shareReceipts = (share: boolean) => {
+    setPrefs((p) => ({ ...p, shareReceipts: share }));
+    setError(null);
+    saveShareReceipts(uid, share).catch(() => {
+      setPrefs((p) => ({ ...p, shareReceipts: !share }));
       setError('No se guardó el cambio. Revisa tu conexión.');
     });
   };
@@ -76,6 +90,13 @@ export function ChatSettingsSheet({ visible, uid, onClose }: { visible: boolean;
           {row('En línea y última conexión',presence.ready?'Comparte la actividad de la app con tu pareja. Al desactivar se borra la última hora.':'Sin conexión al servicio de presencia',presence.share,presence.toggle,!presence.ready||presence.saving)}
           {row('Aquí contigo','Mostrar que abriste el chat en este teléfono. También permite Chispa en vivo.',presence.chatVisible,v=>void presence.local({chatVisible:v}))}
           {row('Actividad del chat','Mostrar escritura, grabación y envíos en este teléfono.',presence.activity && presence.chatVisible,v=>void presence.local({activity:v}),!presence.chatVisible)}
+          {row(
+            'Confirmaciones de lectura y reproducción',
+            'Tu pareja sabrá cuándo lees un mensaje, abres una foto o escuchas un audio. La entrega y el contenido de una sola apertura siempre se confirman.',
+            known && prefs.shareReceipts,
+            shareReceipts,
+            !known,
+          )}
           <Txt variant="overline" tone="muted" className="mb-1 mt-4">
             Dentro del chat
           </Txt>

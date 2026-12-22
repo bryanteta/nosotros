@@ -80,6 +80,7 @@ Solo para cambios de JavaScript. Los cambios nativos (módulos o permisos nuevos
   - Cada mensaje tiene un id generado en el teléfono (`client_message_id`, único por remitente), así que los reintentos nunca duplican.
   - Sin conexión, el mensaje queda en una cola guardada en el teléfono y se envía solo al volver la red.
 - **Entregado / leído:** una sola fila por persona (`chat_read_state`) con hasta qué hora recibió y leyó. "Entregado" se marca cuando el teléfono de la pareja descarga el mensaje; "Leído", cuando abre el chat.
+- **Información de un mensaje:** `chat_message_events` guarda una hora del servidor por mensaje y tipo (entregado, leído, abierto). Se borra con el mensaje, al eliminarlo o al caducar. Si alguien apaga sus confirmaciones, la base de datos no entrega sus horas de lectura ni reproducción.
 - **Escribiendo… / En el chat:** canal privado `chat:<pareja>` con Broadcast y Presence. No escribe en la base de datos.
 - **Editar** (15 min) y **eliminar para ambos** solo mediante funciones del servidor que validan autor y tiempo.
 

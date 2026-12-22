@@ -1,4 +1,5 @@
 import {parseActivity,type Activity} from './chatPresence';
+import type { MessageInfo } from './messageInfo';
 import { allowsHeart, HEART_COOLDOWN_MS, limiter, type RoomPeer } from './chatHeart';
 /**
  * Acceso a Supabase para el chat. La seguridad real está en RLS y en las
@@ -275,6 +276,38 @@ export async function fetchUnreadCount(): Promise<number> {
 }
 
 /** Hora del último mensaje de la pareja que este teléfono ya descargó. */
+/** Hasta dónde leí yo, aunque no comparta mis confirmaciones. null si el servidor aún no lo ofrece. */
+export async function fetchMyReadAt(): Promise<number | null> {
+  const { data, error } = await supabase.rpc('chat_my_read_at');
+  return error ? null : MS(data);
+}
+
+const openedSent = new Set<string>();
+/** Avisa una vez de que abrí o reproduje algo de mi pareja; la hora la pone el servidor. */
+export async function markOpened(messageId: string): Promise<void> {
+  if (openedSent.has(messageId)) return;
+  openedSent.add(messageId);
+  try {
+    const { error } = await supabase.rpc('chat_opened', { mid: messageId });
+    if (error) throw new Error(error.message);
+  } catch {
+    // Podrá registrarse si se vuelve a abrir
+    openedSent.delete(messageId);
+  }
+}
+
+/** Horas registradas de un mensaje mío. La base de datos solo devuelve lo que la pareja comparte. */
+export async function fetchMessageInfo(messageId: string, partnerId: string | null): Promise<MessageInfo> {
+  const [events, shares] = await Promise.all([
+    supabase.from('chat_message_events').select('kind, at').eq('message_id', messageId),
+    partnerId ? supabase.rpc('chat_shares_receipts', { who: partnerId }) : { data: true, error: null },
+  ]);
+  const error = events.error ?? shares.error;
+  if (error) throw new Error(error.message);
+  const at = (kind: string) => MS(events.data?.find((e: Row) => e.kind === kind)?.at) ?? undefined;
+  return { deliveredAt: at('delivered'), readAt: at('read'), openedAt: at('opened'), shared: shares.data !== false };
+}
+
 export async function latestPartnerMessageAt(coupleId: string, uid: string): Promise<number | null> {
   const { data, error } = await supabase
     .from('chat_messages')
@@ -300,7 +333,14 @@ export async function fetchPreferences(uid: string): Promise<ChatPreferences> {
     sound: data.sound,
     vibrate: data.vibrate,
     mutedUntil: muted,
+    shareReceipts: data.share_receipts !== false,
   };
+}
+
+/** Aparte de las demás: es una decisión de privacidad y no debe cambiar al guardar otra cosa. */
+export async function saveShareReceipts(uid: string, share: boolean): Promise<void> {
+  const { error } = await supabase.from('chat_preferences').upsert({ user_id: uid, share_receipts: share });
+  if (error) throw new Error(translate(error.message));
 }
 
 export async function savePreferences(uid: string, p: ChatPreferences): Promise<void> {

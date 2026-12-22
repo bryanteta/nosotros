@@ -172,7 +172,7 @@ function MessageBubbleBase(props: Props) {
             </Pressable>
           ) : null}
 
-          {!deleted && m.media && m.status === 'sent' && (m.media.once?<Once message={m} mine={mine}/>:<Attachment media={m.media} temporary={!!m.expiresAt}/>)}
+          {!deleted && m.media && m.status === 'sent' && (m.media.once?<Once message={m} mine={mine}/>:<Attachment media={m.media} temporary={!!m.expiresAt} receivedId={mine ? undefined : m.id}/>)}
           {!deleted && m.type==='text' && gestures.includes(m.body || '') &&
             <Motion.Text entering={ZoomIn.springify()} style={{fontSize:40,textAlign:'center'}}>{m.body?.split(' ')[0]}</Motion.Text>}
           {deleted ? (

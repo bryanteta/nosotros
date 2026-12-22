@@ -18,6 +18,7 @@ import { useVideoPlayer, VideoView } from 'expo-video';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppLock } from '../../context/AppLockContext';
 import { retryDelay } from '../../services/backoff';
+import { markOpened } from '../../services/chat';
 import type { Media } from '../../services/chatMedia';
 import { dropFiles as forgetFiles, NotWanted } from '../../services/fileCache';
 import {
@@ -45,7 +46,7 @@ export function clock(seconds: number) {
 
 // ─── Nota de voz ─────────────────────────────────────────────────────────────
 
-export function Voice({ uri }: { uri: string }) {
+export function Voice({ uri, onPlay }: { uri: string; onPlay?: () => void }) {
   const player = useAudioPlayer(uri);
   const state = useAudioPlayerStatus(player);
   const [rate, setRate] = useState(1);
@@ -56,6 +57,11 @@ export function Voice({ uri }: { uri: string }) {
     });
     return () => sub.remove();
   }, [player]);
+  const started = useRef(onPlay);
+  started.current = onPlay;
+  useEffect(() => {
+    if (state.playing) started.current?.();
+  }, [state.playing]);
   const progress = state.duration ? Math.min(1, (state.currentTime || 0) / state.duration) : 0;
   return (
     <View className="flex-row items-center rounded-2xl bg-card p-3 dark:bg-card-dark">
@@ -106,18 +112,24 @@ export function Voice({ uri }: { uri: string }) {
 }
 
 /** Al desmontarse, useVideoPlayer libera el reproductor */
-export function Movie({ uri, onEnd }: { uri: string; onEnd?: () => void }) {
+export function Movie({ uri, onEnd, onPlay }: { uri: string; onEnd?: () => void; onPlay?: () => void }) {
   const player = useVideoPlayer(uri);
   const ended = useRef(onEnd);
   ended.current = onEnd;
+  const started = useRef(onPlay);
+  started.current = onPlay;
   useEffect(() => {
     const app = AppState.addEventListener('change', (s) => {
       if (s !== 'active') player.pause();
     });
     const end = player.addListener('playToEnd', () => ended.current?.());
+    const play = player.addListener('playingChange', (e) => {
+      if (e.isPlaying) started.current?.();
+    });
     return () => {
       app.remove();
       end.remove();
+      play.remove();
     };
   }, [player]);
   return <VideoView player={player} nativeControls contentFit="contain" style={{ width: '100%', height: '100%' }} />;
@@ -195,7 +207,16 @@ function ViewerAction({
 // ─── Adjunto dentro de la burbuja ────────────────────────────────────────────
 
 export const Attachment = React.memo(AttachmentBase);
-function AttachmentBase({ media, temporary }: { media: Media; temporary: boolean }) {
+function AttachmentBase({
+  media,
+  temporary,
+  receivedId,
+}: {
+  media: Media;
+  temporary: boolean;
+  /** Solo en mensajes de mi pareja: al verlo o reproducirlo se registra la hora */
+  receivedId?: string;
+}) {
   const { colors } = useTheme();
   const { locked } = useAppLock();
   const settings = useMediaSettings();
@@ -367,7 +388,15 @@ function AttachmentBase({ media, temporary }: { media: Media; temporary: boolean
           </View>
         ) : null}
       </Pressable>
-      {full ? <Viewer media={media} temporary={temporary} uri={full} close={() => setFull('')} /> : null}
+      {full ? (
+        <Viewer
+          media={media}
+          temporary={temporary}
+          uri={full}
+          seen={() => receivedId && void markOpened(receivedId)}
+          close={() => setFull('')}
+        />
+      ) : null}
     </>
   );
 }
@@ -379,11 +408,14 @@ function Viewer({
   media,
   temporary,
   uri,
+  seen,
   close,
 }: {
   media: Media;
   temporary: boolean;
   uri: string;
+  /** La foto ya se ve, o el audio o video empezó a sonar */
+  seen: () => void;
   close: () => void;
 }) {
   const { userDoc } = useAuth();
@@ -438,10 +470,11 @@ function Viewer({
       <View style={{ flex: 1, backgroundColor: '#0B0F0F' }}>
         <View style={{ flex: 1, justifyContent: 'center', paddingHorizontal: media.type === 'voice' ? 20 : 0 }}>
           {media.type === 'voice' ? (
-            <Voice uri={uri} />
+            <Voice uri={uri} onPlay={seen} />
           ) : media.type === 'video' ? (
             <Movie
               uri={uri}
+              onPlay={seen}
               onEnd={() => {
                 // Visto completo: se guarda para no gastar datos la próxima vez
                 if (!temporary && uri.startsWith('http') && autoDownload())
@@ -457,7 +490,7 @@ function Viewer({
               showsVerticalScrollIndicator={false}
               contentContainerStyle={{ flexGrow: 1 }}
             >
-              <Image source={{ uri }} style={{ flex: 1 }} resizeMode="contain" />
+              <Image source={{ uri }} style={{ flex: 1 }} resizeMode="contain" onLoad={seen} />
             </ScrollView>
           )}
         </View>

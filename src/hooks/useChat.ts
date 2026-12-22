@@ -15,6 +15,7 @@ import {
   fetchChangedSince,serverTime,
   fetchFavoriteIds,
   fetchHiddenIds,
+  fetchMyReadAt,
   fetchPage,
   fetchReactions,
   fetchReadStates,
@@ -129,12 +130,17 @@ export function useChat(params: { coupleId: string; uid: string; partnerId: stri
         // La primera página reemplaza la caché (podría tener mensajes borrados)
         setServerMessages((prev) => mergeMessages(prev.filter((m) => m.createdAt < (msgs[msgs.length - 1]?.createdAt ?? 0)), msgs));
         setHasMore(msgs.length >= CHAT_PAGE_SIZE);
-        const [states, hid, fav] = await Promise.all([fetchReadStates(coupleId), fetchHiddenIds(uid), fetchFavoriteIds(uid)]);
+        const [states, hid, fav, myRead] = await Promise.all([
+          fetchReadStates(coupleId),
+          fetchHiddenIds(uid),
+          fetchFavoriteIds(uid),
+          fetchMyReadAt(),
+        ]);
         if (!alive.current) return;
         const map: Record<string, ChatReadState> = {};
         for (const s of states) map[s.userId] = s;
         setReadStates(map);
-        setOpenedReadAt((v) => v ?? map[uid]?.lastReadAt ?? 0);
+        setOpenedReadAt((v) => v ?? Math.max(myRead ?? 0, map[uid]?.lastReadAt ?? 0));
         setHidden(hid);
         setFavorites(fav);
       } else {
