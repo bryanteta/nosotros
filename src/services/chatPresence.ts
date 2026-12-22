@@ -38,3 +38,41 @@ export function visibleRead(rows: ChatRow[], uid: string) {
   }
   return latest;
 }
+
+export interface HeaderInput {
+  connection: 'connecting' | 'online' | 'offline';
+  pending: number;
+  activity: Activity | null;
+  here: boolean;
+  online: boolean;
+  seen: number;
+  now: number;
+}
+export type HeaderState = {
+  /** Cambia solo cuando cambia el tipo de estado (así la hora no vuelve a animar) */
+  key: string;
+  label: string;
+  tone: 'alert' | 'live' | 'quiet';
+  /** Punto verde: solo con conexión propia y la pareja presente */
+  dot: boolean;
+};
+/** Un solo estado en el encabezado. Lo primero que se cumple gana. */
+export function headerState(s: HeaderInput): HeaderState {
+  if (s.connection === 'offline')
+    return {
+      key: 'offline',
+      label: s.pending ? `Sin conexión · ${s.pending} por enviar` : 'Sin conexión',
+      tone: 'alert',
+      dot: false,
+    };
+  if (s.connection === 'connecting') return { key: 'connecting', label: 'Conectando…', tone: 'quiet', dot: false };
+  const dot = s.here || s.online;
+  if (s.activity) return { key: s.activity, label: actions[s.activity], tone: 'live', dot: true };
+  if (s.here) return { key: 'here', label: 'Aquí contigo', tone: 'live', dot };
+  if (s.online) return { key: 'online', label: 'En línea', tone: 'live', dot };
+  if (s.pending) return { key: 'pending', label: 'Enviando…', tone: 'quiet', dot };
+  const seen = lastSeenLabel(s.seen, s.now);
+  return seen
+    ? { key: 'seen', label: seen, tone: 'quiet', dot }
+    : { key: 'private', label: 'Chat privado', tone: 'quiet', dot };
+}

@@ -1,7 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useEffect } from 'react';
+import React from 'react';
 import { View } from 'react-native';
-import Animated, { FadeIn, FadeOut, useAnimatedStyle, useSharedValue, withDelay, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
 import { useTheme } from '../../context/ThemeContext';
 import type { ChatDisplayStatus } from '../../types/chat';
 import { Txt } from '../ui';
@@ -63,27 +62,5 @@ export function MessageStatus({ status, onBubble }: { status: ChatDisplayStatus;
       accessibilityLabel={STATUS_LABEL[status]}
       style={{ marginLeft: 4, opacity: status === 'sent' || status === 'delivered' ? 0.85 : 1 }}
     />
-  );
-}
-
-function Dot({ delay }: { delay: number }) {
-  const { colors } = useTheme();
-  const y = useSharedValue(0);
-  useEffect(() => {
-    y.value = withDelay(delay, withRepeat(withSequence(withTiming(-3, { duration: 260 }), withTiming(0, { duration: 260 })), -1));
-  }, [y, delay]);
-  const style = useAnimatedStyle(() => ({ transform: [{ translateY: y.value }] }));
-  return <Animated.View style={[{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.muted, marginHorizontal: 2 }, style]} />;
-}
-
-export function TypingIndicator({ name }: { name: string }) {
-  return (
-    <Animated.View entering={FadeIn.duration(150)} exiting={FadeOut.duration(150)} className="mb-1 ml-3 flex-row items-center self-start" accessibilityLabel={`${name} está escribiendo`}>
-      <View className="flex-row items-center rounded-2xl rounded-bl-md border border-line bg-card px-3 py-3 dark:border-line-dark dark:bg-card-dark">
-        <Dot delay={0} />
-        <Dot delay={130} />
-        <Dot delay={260} />
-      </View>
-    </Animated.View>
   );
 }

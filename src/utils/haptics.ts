@@ -7,6 +7,16 @@ const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, 
 export const tapLight = () => safe(Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light));
 export const tapMedium = () => safe(Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium));
 export const tapHeavy = () => safe(Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy));
+/**
+ * Vibración ligera de un aviso recibido. En Android usa la respuesta táctil del sistema, que
+ * no vibra si la persona la desactivó en los ajustes del teléfono.
+ */
+export const softNotice = () =>
+  safe(
+    Platform.OS === 'android'
+      ? Haptics.performAndroidHapticsAsync(Haptics.AndroidHaptics.Long_Press)
+      : Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light),
+  );
 export const success = () => safe(Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success));
 export const warning = () => safe(Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning));
 

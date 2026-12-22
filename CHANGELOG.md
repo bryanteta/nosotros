@@ -1,5 +1,14 @@
 # Changelog
 
+## Presencia del chat
+
+- Encabezado de alto fijo con un solo estado a la vez, transición suave y punto verde sobre el avatar.
+- Burbuja con el avatar de la pareja: tres puntos al escribir, micrófono y ondas decorativas al grabar. No se transmite texto, audio ni nivel de voz.
+- Corazón en vivo por el canal privado `chat:<pareja>`: ambos dentro y con permiso, límite de 3 segundos, sin mensajes ni base de datos. Ambos teléfonos necesitan esta versión.
+- Corregido: reconectar el canal borraba la invitación de Chispa; la última conexión se actualiza cuando la pareja se va.
+- Preferencias en Chat → Privacidad y avisos: corazón, vibración y animaciones. Se respeta "Quitar animaciones" del sistema.
+- Sin migraciones ni módulos nativos nuevos.
+
 ## Rendimiento y almacenamiento · versionCode 6
 
 - Caché privada de fotos, audios, videos y stickers con límite de 150 MB y borrado de lo menos usado.

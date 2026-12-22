@@ -32,7 +32,7 @@ import {Backdrop} from '../components/chat/Wallpaper';
 import {readWallpaper,type Wallpaper} from '../services/chatStyle';
 import { ChatTools, themes, StyleContext } from '../components/chat/ChatTools';
 import { BottomSheet } from '../components/BottomSheet';
-import { DateSeparator, TypingIndicator, UnreadSeparator } from '../components/chat/ChatParts';
+import { DateSeparator, UnreadSeparator } from '../components/chat/ChatParts';
 import { ChatSearchSheet } from '../components/chat/ChatSearchSheet';
 import { ChatSettingsSheet } from '../components/chat/ChatSettingsSheet';
 import { type MessageAction, MessageActions } from '../components/chat/MessageActions';
@@ -41,7 +41,10 @@ import { type ComposerContext, MessageInput } from '../components/chat/MessageIn
 import { Button, Txt } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { usePresence } from '../context/PresenceContext';
-import {actions, lastSeenLabel, visibleRead, type Activity} from '../services/chatPresence';
+import { headerState, visibleRead, type Activity } from '../services/chatPresence';
+import { HEART_COOLDOWN_MS } from '../services/chatHeart';
+import { createTyping } from '../services/typingSignal';
+import { HeartBurst, HeartButton, HeartNotice, OnlineDot, PartnerActivity, StatusLine } from '../components/chat/PresenceParts';
 import { useCouple } from '../context/CoupleContext';
 import { useTheme } from '../context/ThemeContext';
 import { useChat } from '../hooks/useChat';
@@ -54,12 +57,11 @@ import { buildRows, mediaNear, canEdit, displayStatus, firstUnread, type ChatRow
 import { loadDraft, saveDraft } from '../services/chatStorage';
 import type { ChatMessage } from '../types/chat';
 import { firstName } from '../utils/format';
-import { success, tapLight } from '../utils/haptics';
+import { softNotice, success, tapLight } from '../utils/haptics';
 import { useCaptureGuard } from '../hooks/useCaptureGuard';
 
-const TYPING_IDLE_MS = 3_000;
 const KEEP_POSITION = { minIndexForVisible: 0 };
-const TYPING_THROTTLE_MS = 2_500;
+const HEART_SHOW_MS = 6_000;
 const TYPING_SHOW_MS = 6_000;
 
 async function clearChatNotifications() {
@@ -186,7 +188,6 @@ function ChatView({
   },[chat.byId,composer]);
   // ─── Escribiendo / en el chat ─────────────────────────────────────────────
   const [activity,setActivity]=useState<Activity|null>(null);
-  const partnerTyping=activity==='typing'||activity==='reply';
   const [now,tick]=useState(Date.now);
   useEffect(()=>{
     if(!focused||!presence.seen||presence.online)return;
@@ -196,8 +197,41 @@ function ChatView({
   },[focused,presence.seen,presence.online]);
   const [spark,setSpark]=useState<Spark|null>(null);
   const [partnerHere, setPartnerHere] = useState(false);
-  const chatVisibility=useRef(presence.chatVisible);
-  chatVisibility.current=presence.chatVisible;
+  const permissions = useRef({ visible: false, heart: false });
+  permissions.current = { visible: presence.chatVisible, heart: presence.chatVisible && presence.heart };
+  // ─── Corazón ──────────────────────────────────────────────────────────────
+  const [heartReady, setHeartReady] = useState(false);
+  const [received, setReceived] = useState(0);
+  const [burst, setBurst] = useState({ id: 0, mine: false });
+  const [playing, setPlaying] = useState(false);
+  const canHeart = partnerHere && heartReady && presence.chatVisible && presence.heart;
+  const vibrate = useRef(false);
+  vibrate.current = presence.vibration;
+  useEffect(() => {
+    // Con Chispa abierta espera: se muestra al terminar la partida
+    if (!received || playing) return;
+    setBurst({ id: received, mine: false });
+    if (vibrate.current) void softNotice();
+    const t = setTimeout(() => setReceived(0), HEART_SHOW_MS);
+    return () => clearTimeout(t);
+  }, [received, playing]);
+  useEffect(() => {
+    if (!presence.heart || !presence.chatVisible) setReceived(0);
+  }, [presence.heart, presence.chatVisible]);
+  const [heartSent, setHeartSent] = useState(0);
+  useEffect(() => {
+    if (!heartSent) return;
+    const t = setTimeout(() => setHeartSent(0), HEART_COOLDOWN_MS);
+    return () => clearTimeout(t);
+  }, [heartSent]);
+  const sendHeart = useCallback(async () => {
+    if (await room.current?.heart()) {
+      setHeartSent(Date.now());
+      setReceived(0);
+      setBurst({ id: Date.now(), mine: true });
+      if (vibrate.current) void softNotice();
+    }
+  }, []);
   const room = useRef<ChatRoom | null>(null);
   const typingHide = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => {
@@ -206,36 +240,38 @@ function ChatView({
     const r = joinChatRoom(
       coupleId,
       uid,
-      (typing) => {
-        setActivity(typing);
-        if (typingHide.current) clearTimeout(typingHide.current);
-        // Si se pierde el "dejó de escribir", se apaga solo
-        if (typing) typingHide.current = setTimeout(() => setActivity(null), TYPING_SHOW_MS);
+      partner?.uid,
+      {
+        onActivity: (typing) => {
+          setActivity(typing);
+          if (typingHide.current) clearTimeout(typingHide.current);
+          // Si se pierde el "dejó de escribir", se apaga solo
+          if (typing) typingHide.current = setTimeout(() => setActivity(null), TYPING_SHOW_MS);
+        },
+        onHere: setPartnerHere,
+        onSpark: setSpark,
+        onHeartReady: setHeartReady,
+        onHeart: () => setReceived(Date.now()),
       },
-      setPartnerHere,partner?.uid,setSpark,chatVisibility.current,
+      permissions.current,
     );
     room.current = r;
     return () => {
       const ending=r.leave();
       room.current = null;
       setActivity(null);
-      setPartnerHere(false);setSpark(null);
+      setPartnerHere(false);setSpark(null);setHeartReady(false);setReceived(0);
       if (typingHide.current) clearTimeout(typingHide.current);
       return ending;
     };
     });
   }, [focused, coupleId, uid,partner?.uid]);
-  useEffect(()=>{room.current?.visible(presence.chatVisible)},[presence.chatVisible,focused]);
+  useEffect(() => {
+    room.current?.allow(permissions.current);
+  }, [presence.chatVisible, presence.heart, focused]);
 
-  const lastTypingSent = useRef(0);
-  const typingIdle = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const stopTyping = useCallback(() => {
-    if (typingIdle.current) clearTimeout(typingIdle.current);
-    if (lastTypingSent.current) {
-      lastTypingSent.current = 0;
-      room.current?.signal(null);
-    }
-  }, []);
+  const [typing] = useState(() => createTyping((a) => room.current?.signal(a)));
+  const stopTyping = typing.stop;
   const signal=useCallback((value:Activity|null)=>{
     if(!focused||!presence.chatVisible||!presence.activity)return;
     stopTyping();
@@ -245,17 +281,7 @@ function ChatView({
   const onChangeText = (t: string) => {
     setText(t);
     if (composer?.kind === 'edit') return;
-    if (!t.trim()) {
-      stopTyping();
-      return;
-    }
-    const now = Date.now();
-    if (focused && presence.chatVisible && presence.activity && now - lastTypingSent.current > TYPING_THROTTLE_MS) {
-      lastTypingSent.current = now;
-      room.current?.signal(composer?.kind==='reply'?'reply':'typing');
-    }
-    if (typingIdle.current) clearTimeout(typingIdle.current);
-    typingIdle.current = setTimeout(stopTyping, TYPING_IDLE_MS);
+    if (focused && presence.chatVisible && presence.activity) typing.change(!!t.trim(), composer?.kind === 'reply');
   };
   useEffect(() => () => stopTyping(), [stopTyping]);
 
@@ -531,12 +557,19 @@ function ChatView({
 
   // ─── Encabezado ───────────────────────────────────────────────────────────
   const offline=chat.connection==='offline';
-  const statusLine = offline ? (chat.pendingCount ? `Sin conexión · ${chat.pendingCount} por enviar` : 'Sin conexión')
-    : chat.connection==='connecting' ? 'Conectando…'
-    : activity ? actions[activity]
-    : partnerHere ? 'Aquí contigo'
-    : presence.online ? 'En línea'
-    : chat.pendingCount ? 'Enviando…' : lastSeenLabel(presence.seen,now);
+  const status = useMemo(
+    () =>
+      headerState({
+        connection: chat.connection,
+        pending: chat.pendingCount,
+        activity,
+        here: partnerHere,
+        online: presence.online,
+        seen: presence.seen,
+        now,
+      }),
+    [chat.connection, chat.pendingCount, activity, partnerHere, presence.online, presence.seen, now],
+  );
 
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   // Android con edge-to-edge no redimensiona la ventana: se deja el hueco del teclado a mano
@@ -568,22 +601,22 @@ function ChatView({
         <Pressable onPress={() => navigation.goBack()} hitSlop={8} accessibilityLabel="Volver" className="h-10 w-10 items-center justify-center rounded-full active:opacity-60">
           <Ionicons name="chevron-back" size={26} color={colors.ink} />
         </Pressable>
-        <View className="mr-3 h-10 w-10 overflow-hidden rounded-full bg-teal-soft dark:bg-teal-soft-dark">
-          <AvatarFace avatarId={partner?.avatarId} mood={partner?.currentMood} size={40} />
+        <View className="mr-3 h-10 w-10">
+          <View className="h-10 w-10 overflow-hidden rounded-full bg-teal-soft dark:bg-teal-soft-dark">
+            <AvatarFace avatarId={partner?.avatarId} mood={partner?.currentMood} size={40} />
+          </View>
+          <OnlineDot on={status.dot} />
         </View>
         <View className="flex-1">
-          <View className="flex-row items-center">
-          {!offline && (partnerHere||presence.online) && <View style={{width:8,height:8,borderRadius:4,backgroundColor:colors.teal,marginRight:6}}/>}
-          <Txt style={{flexShrink:1}} className="text-[17px] font-semibold"  numberOfLines={1}>
-            {partnerName}
-          </Txt></View>
-          {statusLine ? (
-            <Text style={{ fontSize: 12, color: offline ? colors.coral : activity || partnerHere || presence.online ? colors.teal : colors.muted }} numberOfLines={1}>
-              {statusLine}
-            </Text>
-          ) : null}
+          <View className="h-6 flex-row items-center">
+            <Txt style={{ flexShrink: 1 }} className="text-[17px] font-semibold" numberOfLines={1}>
+              {partnerName}
+            </Txt>
+            {canHeart && !offline ? <HeartButton name={partnerName} resting={!!heartSent} send={() => void sendHeart()} /> : null}
+          </View>
+          <StatusLine state={status} />
         </View>
-        {focused&&presence.chatVisible&&<Chispa room={room} peer={spark} here={partnerHere}/>}
+        {focused&&presence.chatVisible&&<Chispa room={room} peer={spark} here={partnerHere} onOpen={setPlaying}/>}
         <Pressable onPress={() => { setSearchFavorites(false); setSearchOpen(true); }} hitSlop={6} accessibilityLabel="Buscar en el chat" className="h-10 w-10 items-center justify-center rounded-full active:opacity-60">
           <Ionicons name="search" size={21} color={colors.ink} />
         </Pressable>
@@ -649,7 +682,14 @@ function ChatView({
                 setTimeout(() => list.current?.scrollToIndex({ index: info.index, animated: true, viewPosition: 0.5 }), 250);
               }}
               contentContainerStyle={{ paddingVertical: 10 }}
-              ListHeaderComponent={!offline && partnerTyping ? <TypingIndicator name={partnerName} /> : null}
+              ListHeaderComponent={
+                <PartnerActivity
+                  activity={offline ? null : activity}
+                  name={partnerName}
+                  avatarId={partner?.avatarId}
+                  mood={partner?.currentMood}
+                />
+              }
               ListFooterComponent={
                 chat.loadingOlder ? (
                   <ActivityIndicator color={colors.teal} style={{ marginVertical: 12 }} />
@@ -662,6 +702,10 @@ function ChatView({
             />
           )}
 
+          {burst.id ? <HeartBurst key={burst.id} mine={burst.mine} /> : null}
+          {received && !playing ? (
+            <HeartNotice name={partnerName} canReturn={canHeart && !offline && !heartSent} giveBack={() => void sendHeart()} />
+          ) : null}
           {awayFromBottom ? (
             <Animated.View entering={FadeIn} exiting={FadeOut} style={{ position: 'absolute', right: 14, bottom: 12 }}>
               <Pressable

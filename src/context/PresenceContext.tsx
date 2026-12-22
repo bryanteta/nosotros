@@ -7,6 +7,15 @@ import { useCouple } from './CoupleContext';
 import { useAppLock } from './AppLockContext';
 import { supabase } from '../services/supabase';
 
+/** Se guardan en este teléfono, separadas por usuario y pareja */
+interface LocalPreferences {
+  chatVisible: boolean;
+  activity: boolean;
+  animations: boolean;
+  vibration: boolean;
+  heart: boolean;
+}
+
 function useSession(uid: string, pair: string, peer: string) {
   const { locked } = useAppLock();
   const [foreground, setForeground] = useState(AppState.currentState === 'active');
@@ -23,6 +32,9 @@ function useSession(uid: string, pair: string, peer: string) {
   const [saving, save] = useState(false);
   const [chatVisible, setChat] = useState(false);
   const [activity, setActivity] = useState(false);
+  const [animations, setAnimations] = useState(true);
+  const [vibration, setVibration] = useState(false);
+  const [heart, setHeart] = useState(false);
   const key = 'nosotros.presence.' + uid + '.' + pair;
   useEffect(() => {
     let live = true;
@@ -32,18 +44,24 @@ function useSession(uid: string, pair: string, peer: string) {
         const p = JSON.parse(raw || '{}');
         setChat(p.chatVisible !== false);
         setActivity(p.activity !== false);
+        setAnimations(p.animations !== false);
+        setVibration(p.vibration !== false);
+        setHeart(p.heart !== false);
       })
       .catch(() => {});
     return () => {
       live = false;
     };
   }, [key]);
-  async function local(next: Partial<{ chatVisible: boolean; activity: boolean }>) {
-    const p = { chatVisible, activity, ...next };
+  async function local(next: Partial<LocalPreferences>) {
+    const p = { chatVisible, activity, animations, vibration, heart, ...next };
     try {
       await AsyncStorage.setItem(key, JSON.stringify(p));
       setChat(p.chatVisible);
       setActivity(p.activity);
+      setAnimations(p.animations);
+      setVibration(p.vibration);
+      setHeart(p.heart);
     } catch {
       Alert.alert('No se guardó la preferencia');
     }
@@ -64,7 +82,8 @@ function useSession(uid: string, pair: string, peer: string) {
     if (!active) return;
     return openRoom('app:' + pair, () => {
       let live = true,
-        version = 0;
+        version = 0,
+        was = false;
       async function refresh() {
         const n = ++version;
         const { data, error } = await supabase
@@ -79,7 +98,12 @@ function useSession(uid: string, pair: string, peer: string) {
       const channel = supabase
         .channel('app:' + pair, { config: { private: true, presence: { key: uid } } })
         .on('presence', { event: 'sync' }, () => {
-          if (live) setOnline(!!channel.presenceState()[peer]?.length);
+          if (!live) return;
+          const here = !!channel.presenceState()[peer]?.length;
+          // Al irse, la última conexión que teníamos ya es vieja
+          if (was && !here) void refresh();
+          was = here;
+          setOnline(here);
         })
         .on(
           'postgres_changes',
@@ -92,6 +116,7 @@ function useSession(uid: string, pair: string, peer: string) {
             void refresh();
             setConnected(channel);
           } else {
+            was = false;
             setOnline(false);
             setConnected(null);
             setReady(false);
@@ -123,7 +148,7 @@ function useSession(uid: string, pair: string, peer: string) {
       void connected.untrack();
     };
   }, [active, share, connected, ready, pair]);
-  return { active, online, seen, share, ready, saving, toggle, chatVisible, activity, local };
+  return { active, online, seen, share, ready, saving, toggle, chatVisible, activity, animations, vibration, heart, local };
 }
 const Context = createContext<ReturnType<typeof useSession> | null>(null);
 function Session({

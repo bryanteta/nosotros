@@ -1,4 +1,5 @@
 import {parseActivity,type Activity} from './chatPresence';
+import { allowsHeart, HEART_COOLDOWN_MS, limiter, type RoomPeer } from './chatHeart';
 /**
  * Acceso a Supabase para el chat. La seguridad real está en RLS y en las
  * funciones de supabase/migrations/20261220_001_chat.sql: aquí solo se llama.
@@ -385,10 +386,30 @@ function openFeed(coupleId: string): Feed {
   return feed;
 }
 
+/** Lo que esta persona permite mostrar mientras tiene el chat abierto */
+export interface RoomPermissions {
+  visible: boolean;
+  heart: boolean;
+}
+export interface RoomHandlers {
+  onActivity: (activity: Activity | null) => void;
+  onHere: (here: boolean) => void;
+  onSpark: (peer: Spark | null) => void;
+  /** La pareja está dentro y también permite el corazón */
+  onHeartReady: (ready: boolean) => void;
+  onHeart: () => void;
+}
+// Fuera de la sala: salir y volver a entrar al chat no se salta el límite
+const heartOut = limiter(HEART_COOLDOWN_MS);
+// Un poco menos al recibir, por si la red junta dos envíos válidos
+const heartIn = limiter(HEART_COOLDOWN_MS - 500);
+
 export interface ChatRoom {
   spark: (value:Spark|null)=>Promise<boolean>;
   signal: (activity: Activity|null) => void;
-  visible:(value:boolean)=>void;
+  /** Envía un corazón. false si no se puede ahora (límite, sin conexión o sin permiso de ambos) */
+  heart: () => Promise<boolean>;
+  allow: (value: RoomPermissions) => void;
   leave: () => Promise<unknown>;
 }
 
@@ -399,56 +420,87 @@ export interface ChatRoom {
 export function joinChatRoom(
   coupleId: string,
   uid: string,
-  onPartnerTyping: (activity: Activity|null) => void,
-  onPartnerHere: (here: boolean) => void,
-  partnerId:string | undefined,
-  onSpark:(peer:Spark|null)=>void,
-  visible:boolean,
+  partnerId: string | undefined,
+  { onActivity, onHere, onSpark, onHeartReady, onHeart }: RoomHandlers,
+  mine: RoomPermissions,
 ): ChatRoom {
   let channel: RealtimeChannel | null = supabase.channel(`chat:${coupleId}`, {
     config: { private: true, broadcast: { self: false }, presence: { key: uid } },
   });
   let joined = false;
+  let peerHeart = false;
+  let mySpark: Spark | null = null;
+  // Cada anuncio reemplaza al anterior: siempre va completo para no borrar la partida de Chispa
+  const announce = async () =>
+    channel?.track({
+      at: Date.now(),
+      ...(mySpark && { spark: mySpark }),
+      ...(mine.heart && { heart: true }),
+    });
+  const empty = () => {
+    peerHeart = false;
+    onHere(false);
+    onActivity(null);
+    onSpark(null);
+    onHeartReady(false);
+  };
   channel
+    .on('broadcast', { event: 'heart' }, ({ payload }) => {
+      if (!channel || !partnerId || payload?.uid !== partnerId) return;
+      if (mine.visible && mine.heart && peerHeart && heartIn()) onHeart();
+    })
     .on('broadcast', { event: 'typing' }, ({ payload }) => {
       if (channel && partnerId && payload?.uid === partnerId)
-        onPartnerTyping(parseActivity(payload.activity) ?? (payload.typing === true ? 'typing' : null));
+        onActivity(parseActivity(payload.activity) ?? (payload.typing === true ? 'typing' : null));
     })
     .on('presence', { event: 'sync' }, () => {
       if(!channel)return;
-      const state = channel?.presenceState<{spark?:unknown}>() ?? {};
+      const state = channel?.presenceState<RoomPeer>() ?? {};
       const peers=partnerId?state[partnerId]??[]:[];
-      onPartnerHere(peers.length>0);
-      if(!peers.length)onPartnerTyping(null);
+      onHere(peers.length>0);
+      if(!peers.length)onActivity(null);
+      peerHeart=allowsHeart(peers);
+      onHeartReady(peerHeart);
       onSpark(peers.map(p=>p.spark).find(validSpark)??null);
     })
     .subscribe(async (status) => {
       if(!channel)return;
       if (status === 'SUBSCRIBED') {
         joined = true;
-        if(visible)await channel?.track({ at: Date.now() }).catch(() => undefined);
+        if (mine.visible) await announce().catch(() => undefined);
       } else {
+        // Sin conexión no se sabe qué hace la pareja: al volver se pide de nuevo
         joined = false;
-        onPartnerHere(false);
-        onPartnerTyping(null);
-        onSpark(null);
+        empty();
       }
     });
   return {
     spark: async (value) => {
-      if(!visible||!joined||!channel)return false;
-      try{return (await channel.track({at:Date.now(),spark:value}))==='ok';}
-      catch{return false;}
+      if (!value) mySpark = null;
+      if (!mine.visible || !joined || !channel) return false;
+      mySpark = value;
+      const ok = await announce().then((r) => r === 'ok', () => false);
+      if (!ok && mySpark === value) mySpark = null;
+      return ok;
     },
-    visible: (value)=>{
-      if(visible===value)return;
-      visible=value;
-      if(!joined||!channel)return;
-      if(value)void channel.track({at:Date.now()});
-      else void channel.untrack();
+    heart: async () => {
+      if (!channel || !joined || !mine.visible || !mine.heart || !peerHeart || !heartOut()) return false;
+      try {
+        return (await channel.send({ type: 'broadcast', event: 'heart', payload: { uid } })) === 'ok';
+      } catch {
+        return false;
+      }
+    },
+    allow: (next) => {
+      if (mine.visible === next.visible && mine.heart === next.heart) return;
+      mine = next;
+      if (!mine.visible) mySpark = null;
+      if (!joined || !channel) return;
+      if (mine.visible) void announce().catch(() => undefined);
+      else void channel.untrack().catch(() => undefined);
     },
     signal: (activity) => {
-      if(!visible && activity)return;
+      if (!mine.visible && activity) return;
       const typing=activity==="typing"||activity==="reply";
       if (!channel || !joined) return;
       void channel.send({ type: 'broadcast', event: 'typing', payload: { uid, typing, activity } }).catch(() => undefined);

@@ -970,7 +970,11 @@ function Recorder({ ready, cancel, quick, signal }: { signal:Signal;quick:boolea
         await recorder.stop();
         if (!recorder.uri) throw Error();
         ready({ type: 'voice', uri: recorder.uri, duration });
-      } else if (state.isRecording) recorder.pause();
+      } else if (state.isRecording) {
+        recorder.pause();
+        // Sin esperar al siguiente sondeo del estado
+        signal(null);
+      }
       else {
         if (!started) {
           if (!(await requestRecordingPermissionsAsync()).granted)

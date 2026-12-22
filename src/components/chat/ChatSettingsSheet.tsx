@@ -76,6 +76,32 @@ export function ChatSettingsSheet({ visible, uid, onClose }: { visible: boolean;
           {row('En línea y última conexión',presence.ready?'Comparte la actividad de la app con tu pareja. Al desactivar se borra la última hora.':'Sin conexión al servicio de presencia',presence.share,presence.toggle,!presence.ready||presence.saving)}
           {row('Aquí contigo','Mostrar que abriste el chat en este teléfono. También permite Chispa en vivo.',presence.chatVisible,v=>void presence.local({chatVisible:v}))}
           {row('Actividad del chat','Mostrar escritura, grabación y envíos en este teléfono.',presence.activity && presence.chatVisible,v=>void presence.local({activity:v}),!presence.chatVisible)}
+          <Txt variant="overline" tone="muted" className="mb-1 mt-4">
+            Dentro del chat
+          </Txt>
+          {row(
+            'Corazón interactivo',
+            'Envíen un corazón cuando los dos estén en el chat. No se guarda. Ambos deben permitirlo.',
+            presence.heart && presence.chatVisible,
+            (v) => void presence.local({ heart: v }),
+            !presence.chatVisible,
+          )}
+          {row(
+            'Vibrar al recibir un corazón',
+            'También depende de la respuesta táctil de tu teléfono.',
+            presence.vibration,
+            (v) => void presence.local({ vibration: v }),
+            !presence.heart || !presence.chatVisible,
+          )}
+          {row(
+            'Animaciones',
+            'Estados, puntos, ondas y corazones. Se detienen si tu teléfono pide reducir el movimiento.',
+            presence.animations,
+            (v) => void presence.local({ animations: v }),
+          )}
+          <Txt variant="overline" tone="muted" className="mb-1 mt-4">
+            Avisos
+          </Txt>
           {row('Notificaciones', 'Avisarme cuando llegue un mensaje', prefs.notify, (v) => update({ notify: v }))}
           {row(
             'Mostrar el mensaje',
