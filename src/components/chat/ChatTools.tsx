@@ -828,7 +828,9 @@ export const ChatTools = React.memo(function ChatTools(props: Props) {
             />
             {!once && (
               <TextInput
-                style={field}
+                style={[field, { maxHeight: 130, textAlignVertical: 'top' }]}
+                multiline
+                accessibilityLabel="Descripción"
                 value={caption}
                 onChangeText={setCaption}
                 maxLength={2000}

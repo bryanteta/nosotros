@@ -1,9 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { forwardRef } from 'react';
+import React, { forwardRef, useRef } from 'react';
 import {
   ActivityIndicator,
   Pressable,
-  ScrollView,
   Text,
   TextInput,
   type TextInputProps,
@@ -13,6 +12,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { IoniconName } from '../constants/categories';
+import { KeyboardScroll, useKeyboardOverlap } from './KeyboardScroll';
 import { PressableScale } from './PressableScale';
 import { useTheme } from '../context/ThemeContext';
 
@@ -83,16 +83,19 @@ export function Screen({
   padded?: boolean;
 }) {
   const insets = useSafeAreaInsets();
+  const box = useRef<View>(null);
+  const keyboard = useKeyboardOverlap(box, scroll);
   if (scroll) {
     return (
-      <View className="flex-1 bg-paper dark:bg-paper-dark" style={{ paddingTop: insets.top }}>
-        <ScrollView
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ padding: padded ? 20 : 0, paddingBottom: 40 }}
-        >
+      <View
+        ref={box}
+        collapsable={false}
+        className="flex-1 bg-paper dark:bg-paper-dark"
+        style={{ paddingTop: insets.top, paddingBottom: keyboard }}
+      >
+        <KeyboardScroll lifted={keyboard > 0} contentContainerStyle={{ padding: padded ? 20 : 0, paddingBottom: 40 }}>
           {children}
-        </ScrollView>
+        </KeyboardScroll>
       </View>
     );
   }

@@ -1,5 +1,10 @@
 # Changelog
 
+## El teclado ya no tapa lo que se escribe
+
+- Al enviar fotos o videos, la descripción y el botón Enviar quedan a la vista sobre el teclado. La descripción crece con el texto en vez de quedarse en una línea.
+- Lo mismo en el resto de hojas y pantallas con campos de texto (buscar, estado, ánimo, calendario, stickers, toques, fotos). Sin módulos nativos nuevos.
+
 ## Chat más ligero al escribir y con el uso
 
 - Las animaciones que no paran (avatar de Inicio, corazón, "escribiendo", "grabando") las lleva el sistema, y la de Inicio se detiene al salir de esa pantalla. Antes ocupaban más de medio núcleo del teléfono con el chat quieto.
