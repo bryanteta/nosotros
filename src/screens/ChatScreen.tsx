@@ -10,7 +10,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   Alert,
-  AppState,
   FlatList,
   PixelRatio,
   Keyboard,
@@ -20,7 +19,6 @@ import {
   Platform,
   Pressable,
   Text,
-  type TextInput,
   View,
 } from 'react-native';
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
@@ -36,6 +34,7 @@ import {Backdrop} from '../components/chat/Wallpaper';
 import {readWallpaper,type Wallpaper} from '../services/chatStyle';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { useKeyboardLift } from '../hooks/useKeyboardLift';
+import { useEvent } from '../hooks/useEvent';
 import { useLater } from '../hooks/useLater';
 import { useMotion } from '../hooks/useMotion';
 import { useChatUnread } from '../hooks/useChatUnread';
@@ -53,7 +52,8 @@ import { ChatSearchSheet } from '../components/chat/ChatSearchSheet';
 import { ChatSettingsSheet } from '../components/chat/ChatSettingsSheet';
 import { type MessageAction, MessageActions } from '../components/chat/MessageActions';
 import { MessageBubble, type QuotedMessage } from '../components/chat/MessageBubble';
-import { type ComposerContext, MessageInput } from '../components/chat/MessageInput';
+import type { ComposerContext } from '../components/chat/MessageInput';
+import { Composer, type ComposerHandle } from '../components/chat/Composer';
 import { Button, Txt } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { usePresence } from '../context/PresenceContext';
@@ -70,13 +70,18 @@ import { setChatOnScreen } from '../services/notifications';
 import { setNear } from '../services/mediaFiles';
 import { clearTemp, openCache } from '../services/fileCache';
 import { buildRows, mediaNear, canEdit, displayStatus, firstUnread, unseenCount, growWindow, windowStart, type ChatRow } from '../services/chatLogic';
-import { loadDraft, saveDraft } from '../services/chatStorage';
 import type { ChatMessage } from '../types/chat';
 import { firstName } from '../utils/format';
 import { softNotice, success, tapLight, tapMedium } from '../utils/haptics';
 import { useCaptureGuard } from '../hooks/useCaptureGuard';
 
 const KEEP_POSITION = { minIndexForVisible: 0 };
+const LIST_PADDING = { paddingVertical: 10 };
+const NO_ACTIONS: MessageAction[] = [];
+/** Historial que se conserva al volver abajo: con miles de filas cargadas todo se vuelve más lento */
+const KEEP_ROWS = 150;
+const TRIM_FROM = 300;
+const TRIM_AFTER_MS = 5_000;
 const HEART_SHOW_MS = 6_000;
 const TYPING_SHOW_MS = 6_000;
 const brokenMessage = () => (
@@ -208,43 +213,12 @@ function ChatView({
   const chatRef = useRef(chat);
   chatRef.current = chat;
 
-  // ─── Borrador ─────────────────────────────────────────────────────────────
-  const [text, setText] = useState('');
-  // Lo último escrito que no es una edición. Se guarda con pausa, y enseguida al salir del chat o de la app
-  const draft = useRef({ text: '', dirty: false });
-  const keepDraft = useCallback(() => {
-    if (!draft.current.dirty) return;
-    draft.current.dirty = false;
-    void saveDraft(uid, coupleId, draft.current.text);
-  }, [uid, coupleId]);
-  const clearDraft = useCallback(() => {
-    draft.current = { text: '', dirty: false };
-    setText('');
-    void saveDraft(uid, coupleId, '');
-  }, [uid, coupleId]);
-  useEffect(() => {
-    void loadDraft(uid, coupleId).then((d) => {
-      // Si ya empezó a escribir, manda lo que está escribiendo
-      if (!d || draft.current.dirty || draft.current.text) return;
-      draft.current.text = d;
-      setText(d);
-    });
-    const sub = AppState.addEventListener('change', (s) => s !== 'active' && keepDraft());
-    return () => {
-      sub.remove();
-      keepDraft();
-    };
-  }, [uid, coupleId, keepDraft]);
-
+  // ─── Barra de escritura ───────────────────────────────────────────────────
+  const box = useRef<ComposerHandle>(null);
   const [composer, setComposer] = useState<{ kind: 'reply' | 'edit'; message: ChatMessage } | null>(null);
-  useEffect(() => {
-    const t = setTimeout(keepDraft, 500);
-    return () => clearTimeout(t);
-  }, [text, keepDraft]);
-
   useEffect(()=>{
     if(composer?.message.expiresAt && !chat.byId.has(composer.message.id)){
-      if(composer.kind==='edit')setText(draft.current.text);
+      if(composer.kind==='edit')box.current?.restore();
       setComposer(null);
     }
   },[chat.byId,composer]);
@@ -340,12 +314,9 @@ function ChatView({
     room.current?.signal(value);
   },[focused,presence.chatVisible,presence.activity,stopTyping]);
   useEffect(()=>{if(!focused||!presence.activity||!presence.chatVisible)stopTyping()},[focused,presence.activity,presence.chatVisible,stopTyping]);
-  const onChangeText = (t: string) => {
-    setText(t);
-    if (composer?.kind === 'edit') return;
-    draft.current = { text: t, dirty: true };
-    if (focused && presence.chatVisible && presence.activity) typing.change(!!t.trim(), composer?.kind === 'reply');
-  };
+  const onTyping = useEvent((hasText: boolean) => {
+    if (focused && presence.chatVisible && presence.activity) typing.change(hasText, composer?.kind === 'reply');
+  });
   useEffect(() => () => stopTyping(), [stopTyping]);
 
   useEffect(() => {
@@ -353,10 +324,11 @@ function ChatView({
     return () => setChatOnScreen(false);
   }, [focused]);
 
-  // Notificaciones del chat ya vistas
+  // Notificaciones del chat ya vistas. Las mías no avisan: enviar no necesita preguntarle al sistema
+  const newestReceived = useMemo(() => chat.messages.find((m) => m.senderId !== uid)?.id, [chat.messages, uid]);
   useEffect(() => {
     if (focused) void clearChatNotifications();
-  }, [focused, chat.messages.length]);
+  }, [focused, newestReceived]);
 
   // ─── Filas ────────────────────────────────────────────────────────────────
   // El separador "mensajes nuevos" se fija al abrir y no salta mientras lees
@@ -431,7 +403,20 @@ function ChatView({
     if (!away && winRef.current.at === null) setReturnTo(null);
   }, [grow]);
 
-  const scrollToBottom = () => {
+  // De vuelta abajo y sin nada a medias, el historial que se cargó al subir ya no hace falta
+  const { trim } = chat;
+  const heavy = chat.messages.length > TRIM_FROM;
+  const idle = canRead && !awayFromBottom && !reading && !composer;
+  useEffect(() => {
+    if (!heavy || !idle) return;
+    const t = setTimeout(() => {
+      // Un audio viejo que suena se detendría al salir de la lista
+      if (!currentVoice() && lowest.current < 60) trim(KEEP_ROWS);
+    }, TRIM_AFTER_MS);
+    return () => clearTimeout(t);
+  }, [heavy, idle, trim]);
+
+  const scrollToBottom = useEvent(() => {
     target.current = null;
     setReturnTo(null);
     if (winRef.current.at === null) return list.current?.scrollToOffset({ offset: 0, animated: motion });
@@ -439,7 +424,7 @@ function ChatView({
     setScrolledAway(false);
     setReading(false);
     setWin((w) => ({ at: null, key: w.key + 1 }));
-  };
+  });
   const [note, setNote] = useState('');
   useEffect(() => {
     if (!note) return;
@@ -562,7 +547,6 @@ function ChatView({
   }, [unreadMark, rows, goTo, later]);
 
   // ─── Acciones ─────────────────────────────────────────────────────────────
-  const input = useRef<TextInput>(null);
   const [searchFavorites, setSearchFavorites] = useState(false);
   const notHidden = useCallback((m: ChatMessage) => !chat.hidden.has(m.id), [chat.hidden]);
 
@@ -570,21 +554,20 @@ function ChatView({
 
   const startReply = useCallback((m: ChatMessage) => {
     setComposer({ kind: 'reply', message: m });
-    later(50, () => input.current?.focus());
+    later(50, () => box.current?.focus());
   }, [later]);
   const startEdit = (m: ChatMessage, body: string) => {
-    keepDraft();
     setComposer({ kind: 'edit', message: m });
-    setText(body);
-    later(50, () => input.current?.focus());
+    box.current?.edit(body);
+    later(50, () => box.current?.focus());
   };
 
-  const onSend = () => {
+  const onSend = useEvent((text: string) => {
     if (composer?.kind === 'edit') {
       const edited = composer.message;
       const body = text;
       setComposer(null);
-      setText(draft.current.text);
+      box.current?.restore();
       chat.edit(edited.id, body).then(() => success()).catch((e) =>
         // Lo escrito no se pierde: se puede seguir editando
         Alert.alert('No se pudo editar', friendly(e), [
@@ -599,11 +582,15 @@ function ChatView({
       Alert.alert('Mensaje', err);
       return;
     }
-    clearDraft();
+    box.current?.clear();
     setComposer(null);
     stopTyping();
     afterSend(composer?.kind === 'reply');
-  };
+  });
+  const cancelContext = useEvent(() => {
+    if (composer?.kind === 'edit') box.current?.restore();
+    setComposer(null);
+  });
 
   useEffect(()=>{if(selected?.expiresAt&&!chat.byId.has(selected.id))setSelected(null);},[selected,chat.byId]);
   const infoMessage = useMemo(
@@ -753,15 +740,12 @@ function ChatView({
     [byId, uid, partnerName],
   );
 
-  const composerContext: ComposerContext | null = composer
-    ? composer.kind === 'edit'
-      ? { kind: 'edit', title: 'Editando mensaje', body: composer.message.body ?? '' }
-      : {
-          kind: 'reply',
-          title: `Respondiendo a ${composer.message.senderId === uid ? 'ti' : partnerName}`,
-          body: composer.message.body ?? '',
-        }
-    : null;
+  const composerContext = useMemo<ComposerContext | null>(() => {
+    if (!composer) return null;
+    const body = composer.message.body ?? '';
+    if (composer.kind === 'edit') return { kind: 'edit', title: 'Editando mensaje', body };
+    return { kind: 'reply', title: `Respondiendo a ${composer.message.senderId === uid ? 'ti' : partnerName}`, body };
+  }, [composer, uid, partnerName]);
 
   const renderItem = useCallback(({ item }: { item: ChatRow }) => {
     if (item.kind === 'day') return <DateSeparator label={item.label} />;
@@ -834,13 +818,13 @@ function ChatView({
     };
   }, [chat.uploading, signal]);
 
-  const sendAttachment = (body: string, attachment?: VoiceAttachment) => {
+  const sendAttachment = useEvent((body: string, attachment?: VoiceAttachment) => {
     const error = chat.send(body, composer?.kind === 'reply' ? composer.message.id : null, attachment);
     if (error) throw Error(error);
     const wasReply = composer?.kind === 'reply';
     if (wasReply) setComposer(null);
     afterSend(wasReply);
-  };
+  });
 
   // ─── Notas de voz ─────────────────────────────────────────────────────────
   const messagesRef = useRef(chat.messages);
@@ -860,6 +844,177 @@ function ChatView({
     const now = currentVoice();
     if (focused && now && !now.local && !chat.messages.some((m) => m.clientId === now.id && !m.deletedAt)) stopVoice(now.id);
   }, [chat.messages, focused]);
+
+  // ─── Piezas que no dependen de lo que cambia a cada momento ────────────────
+  // Se guardan ya creadas: React no las repinta mientras no cambie algo de lo que muestran
+  const dropTarget = useCallback(() => { target.current = null; }, []);
+  const conversation = useMemo(
+    () => (
+      <FlatList<ChatRow>
+        key={win.key}
+        viewabilityConfig={visibility}
+        onViewableItemsChanged={viewed}
+        ref={list}
+        data={shown}
+        inverted
+        keyExtractor={keyExtractor}
+        renderItem={renderItem}
+        onScroll={onScroll}
+        scrollEventThrottle={64}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="interactive"
+        onEndReached={loadOlder}
+        onEndReachedThreshold={0.4}
+        initialNumToRender={14}
+        maxToRenderPerBatch={10}
+        windowSize={7}
+        maintainVisibleContentPosition={reading || windowed ? KEEP_POSITION : undefined}
+        removeClippedSubviews={Platform.OS === 'android'}
+        onScrollToIndexFailed={onMissedIndex}
+        onScrollBeginDrag={dropTarget}
+        contentContainerStyle={LIST_PADDING}
+        ListHeaderComponent={
+          <PartnerActivity
+            activity={offline || windowed ? null : activity}
+            name={partnerName}
+            avatarId={partner?.avatarId}
+            mood={partner?.currentMood}
+          />
+        }
+        ListFooterComponent={
+          chat.loadingOlder ? (
+            <ActivityIndicator color={colors.teal} style={{ marginVertical: 12 }} />
+          ) : !chat.hasMore ? (
+            <Txt variant="caption" tone="muted" className="my-4 text-center">
+              🔒 Inicio de su conversación
+            </Txt>
+          ) : null
+        }
+      />
+    ),
+    [
+      win.key, windowed, reading, shown, visibility, viewed, renderItem, keyExtractor, onScroll, loadOlder, onMissedIndex, dropTarget,
+      offline, activity, partnerName, partner?.avatarId, partner?.currentMood, chat.loadingOlder, chat.hasMore, colors,
+    ],
+  );
+  const openStickers = useEvent(() => shelf.open());
+  const talk = useEvent(() => mic.current?.());
+  // Al responder no se programa: el texto es de la respuesta
+  const plainText = useEvent(() => (composer ? '' : box.current?.text() ?? ''));
+  const voice = useCallback(
+    (hidden: boolean) => (
+      <VoiceComposer hidden={hidden} active={focused && !locked} couple={coupleId} uid={uid} control={mic} signal={signal} onSend={sendAttachment} />
+    ),
+    [focused, locked, coupleId, uid, signal, sendAttachment],
+  );
+  const background = useCallback((uri?: Wallpaper) => {
+    setWallpaper(uri);
+    (uri ? AsyncStorage.setItem(prefKey + '.wall', JSON.stringify(uri)) : AsyncStorage.removeItem(prefKey + '.wall')).catch(() =>
+      Alert.alert('No se pudo guardar el fondo.'),
+    );
+  }, [prefKey]);
+  const customize = useCallback((index: number, size: number, name: string) => {
+    const next = { index, size, name: name.trim() };
+    setStyle(next);
+    AsyncStorage.setItem(prefKey, JSON.stringify(next)).catch(() => Alert.alert('No se pudo guardar el estilo.'));
+  }, [prefKey]);
+  const scheduled = useCallback(() => {
+    box.current?.clear();
+    stopTyping();
+  }, [stopTyping]);
+  const sendFiles = useEvent((files: Parameters<typeof chat.sendFiles>[0]) => {
+    const wasReply = composer?.kind === 'reply';
+    chat.sendFiles(files, wasReply ? composer.message.id : null);
+    if (wasReply) setComposer(null);
+    afterSend(wasReply);
+  });
+  const tools = useMemo(
+    () => (
+      <ChatTools
+        onPanel={setPanelOpen}
+        uid={uid}
+        couple={coupleId}
+        getText={plainText}
+        {...style}
+        onVoice={talk}
+        aspect={aspect}
+        wallpaper={wallpaper}
+        background={background}
+        customize={customize}
+        scheduled={scheduled}
+        send={sendAttachment}
+        sendFiles={sendFiles}
+      />
+    ),
+    [uid, coupleId, plainText, style, talk, aspect, wallpaper, background, customize, scheduled, sendAttachment, sendFiles],
+  );
+  const react = useEvent((emoji: string) => {
+    const m = selected;
+    setSelected(null);
+    void tapLight();
+    if (m) chat.react(m.id, emoji).catch(fail('No se pudo reaccionar'));
+  });
+  const closeActions = useCallback(() => setSelected(null), []);
+  const actions = selected ? actionsFor(selected) : NO_ACTIONS;
+  const myReaction = selected ? chat.reactions[selected.id]?.[uid] ?? null : null;
+  const actionSheet = useMemo(
+    () => <MessageActions message={selected} myReaction={myReaction} actions={actions} onReact={react} onClose={closeActions} />,
+    [selected, myReaction, actions, react, closeActions],
+  );
+  const sheets = useMemo(
+    () => (
+      <>
+        <MessageInfoSheet message={infoMessage} partnerState={chat.partnerState} onClose={() => setInfoFor(null)} />
+
+        <BottomSheet visible={menuOpen} onClose={() => setMenuOpen(false)}>
+          {[
+            { label: 'Buscar en el chat', icon: 'search' as const, run: () => { setSearchFavorites(false); setSearchOpen(true); } },
+            { label: 'Fotos, videos, audios y enlaces', icon: 'images-outline' as const, run: () => navigation.navigate('Gallery') },
+            { label: 'Mensajes favoritos', icon: 'star-outline' as const, run: () => { setSearchFavorites(true); setSearchOpen(true); } },
+            { label: 'Mi estado', icon: 'happy-outline' as const, run: () => setStatusOpen(true) },
+            { label: 'Privacidad y avisos', icon: 'notifications-outline' as const, run: () => setSettingsOpen(true) },
+          ].map((o) => (
+            <Pressable
+              key={o.label}
+              onPress={() => {
+                setMenuOpen(false);
+                later(250, o.run);
+              }}
+              className="flex-row items-center rounded-lg px-2 py-3.5 active:bg-paper dark:active:bg-paper-dark"
+            >
+              <Ionicons name={o.icon} size={20} color={colors.ink} />
+              <Text style={{ marginLeft: 14, fontSize: 16, color: colors.ink }}>{o.label}</Text>
+            </Pressable>
+          ))}
+          <Txt variant="caption" tone="muted" className="mt-2 px-2">
+            🔒 Los mensajes viajan cifrados (HTTPS) y solo ustedes dos pueden leerlos. No es cifrado de extremo a extremo.
+          </Txt>
+        </BottomSheet>
+
+        <ChatSearchSheet
+          visible={searchOpen}
+          coupleId={coupleId}
+          uid={uid}
+          partnerName={partnerName}
+          favorites={chat.favorites}
+          hiddenFilter={notHidden}
+          initialFavorites={searchFavorites}
+          onClose={() => setSearchOpen(false)}
+          onSelect={(m) => {
+            setSearchOpen(false);
+            later(300, () => void jumpTo(m.id));
+          }}
+        />
+        <PartnerSheet visible={profileOpen} name={partnerName} onClose={() => setProfileOpen(false)} />
+        <StatusSheet visible={statusOpen} onClose={() => setStatusOpen(false)} />
+        <ChatSettingsSheet visible={settingsOpen} uid={uid} onClose={() => setSettingsOpen(false)} />
+      </>
+    ),
+    [
+      infoMessage, chat.partnerState, chat.favorites, menuOpen, searchOpen, searchFavorites, profileOpen, statusOpen, settingsOpen,
+      colors, coupleId, uid, partnerName, notHidden, jumpTo, later, navigation,
+    ],
+  );
 
   const empty = !chat.loadingInitial && !chat.error && chat.messages.length === 0;
 
@@ -926,7 +1081,7 @@ function ChatView({
               <Button title="Reintentar" icon="refresh" variant="secondary" onPress={() => void chat.reload()} />
             </View>
           ) : empty ? (
-            <Pressable className="flex-1 items-center justify-center px-10" onPress={() => input.current?.focus()}>
+            <Pressable className="flex-1 items-center justify-center px-10" onPress={() => box.current?.focus()}>
               <Txt className="mb-2 text-5xl">💌</Txt>
               <Txt variant="title" className="mb-1 text-center">
                 Su rincón privado
@@ -936,47 +1091,7 @@ function ChatView({
               </Txt>
             </Pressable>
           ) : (
-            <FlatList<ChatRow>
-              key={win.key}
-              viewabilityConfig={visibility}
-              onViewableItemsChanged={viewed}
-              ref={list}
-              data={shown}
-              inverted
-              keyExtractor={keyExtractor}
-              renderItem={renderItem}
-              onScroll={onScroll}
-              scrollEventThrottle={64}
-              keyboardShouldPersistTaps="handled"
-              keyboardDismissMode="interactive"
-              onEndReached={loadOlder}
-              onEndReachedThreshold={0.4}
-              initialNumToRender={14}
-              maxToRenderPerBatch={10}
-              windowSize={7}
-              maintainVisibleContentPosition={reading || windowed ? KEEP_POSITION : undefined}
-              removeClippedSubviews={Platform.OS === 'android'}
-              onScrollToIndexFailed={onMissedIndex}
-              onScrollBeginDrag={() => { target.current = null; }}
-              contentContainerStyle={{ paddingVertical: 10 }}
-              ListHeaderComponent={
-                <PartnerActivity
-                  activity={offline || windowed ? null : activity}
-                  name={partnerName}
-                  avatarId={partner?.avatarId}
-                  mood={partner?.currentMood}
-                />
-              }
-              ListFooterComponent={
-                chat.loadingOlder ? (
-                  <ActivityIndicator color={colors.teal} style={{ marginVertical: 12 }} />
-                ) : !chat.hasMore ? (
-                  <Txt variant="caption" tone="muted" className="my-4 text-center">
-                    🔒 Inicio de su conversación
-                  </Txt>
-                ) : null
-              }
-            />
+            conversation
           )}
 
           {burst.id ? <HeartBurst key={burst.id} mine={burst.mine} /> : null}
@@ -1028,109 +1143,25 @@ function ChatView({
           ) : null}
         </View>
 
-        <MessageInput onSticker={composer?.kind==="edit"?undefined:()=>shelf.open()}
-          micInstead={!text.trim() && composer?.kind !== 'edit'}
-          voice={
-            <VoiceComposer
-              hidden={!!text.trim() || composer?.kind === 'edit'}
-              active={focused && !locked}
-              couple={coupleId}
-              uid={uid}
-              control={mic}
-              signal={signal}
-              onSend={sendAttachment}
-            />
-          }
-          extras={composer?.kind !== 'edit' ? <ChatTools onPanel={setPanelOpen}
-            uid={uid} couple={coupleId} text={composer ? '' : text} {...style}
-            onVoice={() => mic.current?.()} aspect={aspect} wallpaper={wallpaper} background={uri=>{
-              setWallpaper(uri);(uri?AsyncStorage.setItem(prefKey+'.wall',JSON.stringify(uri)):AsyncStorage.removeItem(prefKey+'.wall')).catch(()=>Alert.alert('No se pudo guardar el fondo.'));
-            }}
-            customize={(index,size,name) => {
-              const next={index,size,name:name.trim()};
-              setStyle(next);
-              AsyncStorage.setItem(prefKey,JSON.stringify(next)).catch(()=>Alert.alert('No se pudo guardar el estilo.'));
-            }}
-            scheduled={() => {clearDraft(); stopTyping();}}
-            send={sendAttachment}
-            sendFiles={(files) => {
-              const wasReply = composer?.kind === 'reply';
-              chat.sendFiles(files, wasReply ? composer.message.id : null);
-              if (wasReply) setComposer(null);
-              afterSend(wasReply);
-            }}
-          /> : null}
-          ref={input}
-          value={text}
-          onChangeText={onChangeText}
-          onSend={onSend}
+        <Composer
+          ref={box}
+          uid={uid}
+          coupleId={coupleId}
+          editing={composer?.kind === 'edit'}
           context={composerContext}
-          onCancelContext={() => {
-            if (composer?.kind === 'edit') setText(draft.current.text);
-            setComposer(null);
-          }}
+          extras={composer?.kind === 'edit' ? null : tools}
+          voice={voice}
+          onTyping={onTyping}
+          onSticker={composer?.kind === 'edit' ? undefined : openStickers}
+          onSend={onSend}
+          onCancelContext={cancelContext}
           bottomInset={keyboardOpen && Platform.OS === 'ios' ? 0 : insets.bottom}
         />
         </Animated.View>
       </KeyboardAvoidingView>
 
-      <MessageActions
-        message={selected}
-        myReaction={selected ? chat.reactions[selected.id]?.[uid] ?? null : null}
-        actions={selected ? actionsFor(selected) : []}
-        onReact={(emoji) => {
-          const m = selected;
-          setSelected(null);
-          void tapLight();
-          if (m) chat.react(m.id, emoji).catch(fail('No se pudo reaccionar'));
-        }}
-        onClose={() => setSelected(null)}
-      />
-
-      <MessageInfoSheet message={infoMessage} partnerState={chat.partnerState} onClose={() => setInfoFor(null)} />
-
-      <BottomSheet visible={menuOpen} onClose={() => setMenuOpen(false)}>
-        {[
-          { label: 'Buscar en el chat', icon: 'search' as const, run: () => { setSearchFavorites(false); setSearchOpen(true); } },
-          { label: 'Fotos, videos, audios y enlaces', icon: 'images-outline' as const, run: () => navigation.navigate('Gallery') },
-          { label: 'Mensajes favoritos', icon: 'star-outline' as const, run: () => { setSearchFavorites(true); setSearchOpen(true); } },
-          { label: 'Mi estado', icon: 'happy-outline' as const, run: () => setStatusOpen(true) },
-          { label: 'Privacidad y avisos', icon: 'notifications-outline' as const, run: () => setSettingsOpen(true) },
-        ].map((o) => (
-          <Pressable
-            key={o.label}
-            onPress={() => {
-              setMenuOpen(false);
-              later(250, o.run);
-            }}
-            className="flex-row items-center rounded-lg px-2 py-3.5 active:bg-paper dark:active:bg-paper-dark"
-          >
-            <Ionicons name={o.icon} size={20} color={colors.ink} />
-            <Text style={{ marginLeft: 14, fontSize: 16, color: colors.ink }}>{o.label}</Text>
-          </Pressable>
-        ))}
-        <Txt variant="caption" tone="muted" className="mt-2 px-2">
-          🔒 Los mensajes viajan cifrados (HTTPS) y solo ustedes dos pueden leerlos. No es cifrado de extremo a extremo.
-        </Txt>
-      </BottomSheet>
-
-      <ChatSearchSheet
-        visible={searchOpen}
-        coupleId={coupleId}
-        uid={uid}
-        partnerName={partnerName}
-        favorites={chat.favorites}
-        hiddenFilter={notHidden}
-        initialFavorites={searchFavorites}
-        onClose={() => setSearchOpen(false)}
-        onSelect={(m) => {
-          setSearchOpen(false);
-          later(300, () => void jumpTo(m.id));
-        }}
-      />
-      <PartnerSheet visible={profileOpen} name={partnerName} onClose={() => setProfileOpen(false)} />
-      <StatusSheet visible={statusOpen} onClose={() => setStatusOpen(false)} />
-      <ChatSettingsSheet visible={settingsOpen} uid={uid} onClose={() => setSettingsOpen(false)} />
+      {actionSheet}
+      {sheets}
     </View>
       {focused && shelf.visible && <StickerPicker shelf={shelf} send={id=>{
         stopTyping();

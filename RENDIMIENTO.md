@@ -22,6 +22,31 @@ Los tiempos son de computadora: en un teléfono son mayores; lo comparable es la
 
 Los canales, las filas y las pantallas salen de la configuración del código, no de un cronómetro. Las 200 peticiones de antes también: se pedía un enlace por foto. Las 8 imágenes son fondos de Windows, más ligeros que una foto de cámara.
 
+### Escribir y enviar seguido
+
+Pantalla real del chat con datos inventados (`npm run test:integracion`, `escritura.integration.tsx`), 60 letras y 100 mensajes. Sin teléfono: indica cuánto trabajo se hace, no los milisegundos que tarda un móvil.
+
+| | Antes | Ahora |
+| --- | --- | --- |
+| Dibujo por letra, 50 / 2.000 mensajes cargados | 5,1 / 2,4 ms | 0,5–0,6 / 0,2 ms |
+| Hojas, herramientas y micrófono repintados por letra | 7, 1 y 1 | 0 |
+| Los mismos, por mensaje enviado | 21, 3 y 3 | 0, 0 y 2 |
+| Filas en memoria 5 s después de leer 1.000 mensajes viejos y bajar | todas | 152 |
+
+El dibujo por mensaje enviado varía demasiado entre pasadas para afirmar una mejora con esta prueba.
+
+En el POCO X3 NFC, con una app aparte y mensajes inventados. Procesador usado (hilo de JavaScript + hilo de pantalla), pareja en línea, una pasada por versión:
+
+| | Antes | Ahora |
+| --- | --- | --- |
+| Chat abierto sin tocar nada, por segundo | 10 + 678 ms | 0 + 206 ms |
+| Por letra | 17 + 20 ms | 11 + 12 ms |
+| Por mensaje escrito y enviado | 388 + 634 ms | 312 + 298 ms |
+| Inicio sin tocar nada, por segundo | 0 + 520 ms | 0 + 354 ms |
+| Por letra tras recorrer mucho historial (pareja desconectada) | 15 + 17 ms | 11 + 10 ms |
+
+La mejora en el teléfono viene de las animaciones sin fin (`useLoop`): con Reanimated cada cuadro volvía a montar la pantalla, y el avatar de Inicio seguía animándose detrás del chat. Repintar solo la barra de escritura, por sí solo, no bajó el gasto por letra en el teléfono. La memoria tampoco bajó: 249–256 MB antes, 278–282 MB ahora, tras sesiones de distinta duración.
+
 ## Medido en un POCO X3 NFC (APK versionCode 6, chat real)
 
 | Prueba | Resultado |

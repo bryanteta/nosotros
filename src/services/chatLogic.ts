@@ -132,6 +132,16 @@ export function mergeMessages(current: ChatMessage[], incoming: ChatMessage[]): 
 }
 
 /**
+ * Cambios sueltos (edición, borrado, lectura) de mensajes más viejos que lo cargado: se descartan. Añadirlos
+ * dejaría un hueco, porque la página siguiente se pide desde el más viejo que hay. Se leerán al subir.
+ */
+export function withinLoaded(current: ChatMessage[], incoming: ChatMessage[], hasMore: boolean): ChatMessage[] {
+  const oldest = current[current.length - 1];
+  if (!hasMore || !oldest || incoming.every((m) => compareDesc(m, oldest) <= 0)) return incoming;
+  return incoming.filter((m) => compareDesc(m, oldest) <= 0);
+}
+
+/**
  * Primera página del servidor sobre la copia local. Si entre las dos faltan mensajes (llegaron más de
  * una página desde la última vez) la copia se descarta: unirlas dejaría un hueco que nunca se llena.
  */

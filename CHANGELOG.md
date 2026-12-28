@@ -1,5 +1,14 @@
 # Changelog
 
+## Chat más ligero al escribir y con el uso
+
+- Las animaciones que no paran (avatar de Inicio, corazón, "escribiendo", "grabando") las lleva el sistema, y la de Inicio se detiene al salir de esa pantalla. Antes ocupaban más de medio núcleo del teléfono con el chat quieto.
+- Lo que se escribe vive en la barra de escritura (`Composer`): cada letra repinta solo esa barra, no la conversación, las hojas ni las herramientas.
+- Al volver abajo, el historial cargado al subir se suelta a los 5 s y quedan 150 mensajes. Sigue en el servidor y se carga otra vez al subir.
+- Enviar un mensaje propio ya no consulta las notificaciones del sistema, y las confirmaciones repetidas no repintan nada.
+- Corregido: editar o eliminar un mensaje viejo que no estaba cargado podía dejar un hueco al subir por la conversación.
+- Medidas en [RENDIMIENTO.md](RENDIMIENTO.md). Sin migraciones ni módulos nativos nuevos.
+
 ## Experiencia y estabilidad
 
 - Fotos y videos aparecen en el chat al enviarlos, con progreso circular, porcentaje y cancelar. Siguen subiendo al salir del chat, dos a la vez, y se reintentan sin volver a elegirlos.

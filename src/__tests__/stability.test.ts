@@ -1,5 +1,5 @@
 jest.mock('../services/supabase', () => ({ supabase: {} }));
-import { growWindow, joinFirstPage, nextToSend, unseenCount, buildRows, outboxToMessage, windowStart } from '../services/chatLogic';
+import { growWindow, joinFirstPage, nextToSend, unseenCount, buildRows, outboxToMessage, windowStart, withinLoaded } from '../services/chatLogic';
 import { recallPlace, rememberPlace } from '../services/chatPosition';
 import { markFresh, takeFresh } from '../services/freshMessages';
 import { belongs, buildGallery, groupLabel, siteOf } from '../services/galleryLogic';
@@ -153,4 +153,13 @@ test('saltos lejanos: la lista empieza en el mensaje y crece hasta el último', 
   const without = buildRows(talk(1, 5000).filter((m) => m.id !== msg(300).id));
   const next = without[windowStart(without, old)];
   expect(next.kind === 'message' && next.message.id).toBe(msg(299).id);
+});
+
+test('un cambio en un mensaje más viejo que lo cargado no deja huecos al subir', () => {
+  const m = (id: string, createdAt: number) => ({ id, createdAt }) as ChatMessage;
+  const loaded = [m('c', 300), m('b', 200)];
+  expect(withinLoaded(loaded, [m('d', 400), m('b', 200), m('a', 100)], true).map((x) => x.id)).toEqual(['d', 'b']);
+  // Con todo el historial cargado no hay nada que proteger
+  expect(withinLoaded(loaded, [m('a', 100)], false)).toHaveLength(1);
+  expect(withinLoaded([], [m('a', 100)], true)).toHaveLength(1);
 });

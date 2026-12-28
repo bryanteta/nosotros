@@ -29,7 +29,7 @@ import {
 import { markFresh } from '../services/freshMessages';
 import { sweepUploads, uploads } from '../services/uploads';
 import { friendly } from '../utils/errors';
-import { joinFirstPage, mergeMessages, mergeReactions, newClientId, nextToSend, outboxToMessage, validateBody } from '../services/chatLogic';
+import { joinFirstPage, mergeMessages, mergeReactions, newClientId, nextToSend, outboxToMessage, validateBody, withinLoaded } from '../services/chatLogic';
 import { loadCachedMessages, loadOutbox, saveCachedMessages, saveOutbox } from '../services/chatStorage';
 import type { ChatMessage, ChatOutboxItem, ChatReactionsMap, ChatReadState, UploadSpec } from '../types/chat';
 import { CHAT_PAGE_SIZE } from '../types/chat';
@@ -64,6 +64,10 @@ export function useChat(params: { coupleId: string; uid: string; partnerId: stri
   const alive = useRef(true);
   const serverRef = useRef<ChatMessage[]>([]);
   serverRef.current = serverMessages;
+  const hasMoreRef = useRef(hasMore);
+  hasMoreRef.current = hasMore;
+  /** Páginas viejas pidiéndose: mientras tanto no se suelta historial */
+  const paging = useRef(0);
   const outboxRef = useRef<ChatOutboxItem[]>([]);
   const outboxLoaded = useRef(false);
   const lastSyncAt = useRef(0);
@@ -107,9 +111,9 @@ export function useChat(params: { coupleId: string; uid: string; partnerId: stri
     [uid, coupleId],
   );
 
-  const addServer = useCallback((incoming: ChatMessage[]) => {
+  const addServer = useCallback((incoming: ChatMessage[], page = false) => {
     if (!incoming.length) return;
-    setServerMessages((prev) => mergeMessages(prev, incoming));
+    setServerMessages((prev) => mergeMessages(prev, page ? incoming : withinLoaded(prev, incoming, hasMoreRef.current)));
     for (const m of incoming) if (m.deletedAt) forgetMedia(m.clientId);
     // Lo confirmado sale de la cola
     const confirmed = new Set(incoming.filter((m) => m.senderId === uid).map((m) => m.clientId));
@@ -199,7 +203,7 @@ export function useChat(params: { coupleId: string; uid: string; partnerId: stri
       for (let item = next(); item && alive.current; item = next()) {
         const { clientId } = item;
         tried.add(clientId);
-        setSendingIds((s) => new Set(s).add(clientId));
+        setSendingIds((s) => (s.has(clientId) ? s : new Set(s).add(clientId)));
         try {
           const saved = await insertMessage(item);
           addServer([saved]);
@@ -275,7 +279,13 @@ export function useChat(params: { coupleId: string; uid: string; partnerId: stri
           else delete forMsg[userId];
           return { ...prev, [messageId]: forMsg };
         }),
-      onReadState: (s) => setReadStates((prev) => ({ ...prev, [s.userId]: s })),
+      // La mía cambia con cada lectura y no se muestra; la de mi pareja solo si dice algo nuevo
+      onReadState: (s) =>
+        s.userId !== uid &&
+        setReadStates((prev) => {
+          const old = prev[s.userId];
+          return old && old.lastReadAt === s.lastReadAt && old.lastDeliveredAt === s.lastDeliveredAt ? prev : { ...prev, [s.userId]: s };
+        }),
       onConnected: () => {
         setConnection('online');
         void sync().then(flush);
@@ -365,7 +375,8 @@ export function useChat(params: { coupleId: string; uid: string; partnerId: stri
   // ─── Lista visible ────────────────────────────────────────────────────────
   const messages = useMemo(() => {
     const local = outbox.map((o) => outboxToMessage(o, sendingIds.has(o.clientId)));
-    return mergeMessages(serverMessages, local).filter((m) => !hidden.has(m.id));
+    const all = mergeMessages(serverMessages, local);
+    return hidden.size ? all.filter((m) => !hidden.has(m.id)) : all;
   }, [serverMessages, outbox, sendingIds, hidden]);
 
   const byId = useMemo(() => {
@@ -447,16 +458,18 @@ export function useChat(params: { coupleId: string; uid: string; partnerId: stri
     const oldest = [...serverRef.current].reverse().find((m) => !m.id.startsWith('local:'));
     if (!oldest) return [];
     setLoadingOlder(true);
+    paging.current += 1;
     try {
       const page = await fetchPage(coupleId, oldest);
       if (!alive.current) return [];
-      addServer(page);
+      addServer(page, true);
       setHasMore(page.length >= CHAT_PAGE_SIZE);
       void loadReactionsFor(page);
       return page;
     } catch {
       return [];
     } finally {
+      paging.current -= 1;
       if (alive.current) setLoadingOlder(false);
     }
   }, [coupleId, loadingOlder, hasMore, addServer, loadReactionsFor]);
@@ -466,6 +479,7 @@ export function useChat(params: { coupleId: string; uid: string; partnerId: stri
     async (id: string): Promise<'ready' | 'missing' | 'offline' | 'left'> => {
       if (serverRef.current.some((m) => m.id === id)) return 'ready';
       const found: ChatMessage[] = [];
+      paging.current += 1;
       let oldest = serverRef.current[serverRef.current.length - 1];
       let result: 'ready' | 'missing' | 'offline' = 'missing';
       for (let i = 0; i < JUMP_MAX && oldest; i += 1) {
@@ -476,21 +490,33 @@ export function useChat(params: { coupleId: string; uid: string; partnerId: stri
           result = 'offline';
           break;
         }
-        if (!alive.current) return 'left';
+        if (!alive.current) {
+          paging.current -= 1;
+          return 'left';
+        }
         found.push(...page);
         if (page.some((m) => m.id === id)) result = 'ready';
         if (page.length < JUMP_PAGE) setHasMore(false);
         if (result === 'ready' || page.length < JUMP_PAGE) break;
         oldest = page[page.length - 1];
       }
+      paging.current -= 1;
       if (found.length) {
-        addServer(found);
+        addServer(found, true);
         void loadReactionsFor(found);
       }
       return result;
     },
     [coupleId, addServer, loadReactionsFor],
   );
+
+  /** Suelta el historial viejo del teléfono (sigue en el servidor y vuelve al subir) */
+  const trim = useCallback((keep: number) => {
+    if (paging.current || serverRef.current.length <= keep) return;
+    serverRef.current = serverRef.current.slice(0, keep);
+    setServerMessages((prev) => (prev.length > keep ? prev.slice(0, keep) : prev));
+    setHasMore(true);
+  }, []);
 
   const react = useCallback(
     async (messageId: string, emoji: string) => {
@@ -603,6 +629,7 @@ export function useChat(params: { coupleId: string; uid: string; partnerId: stri
     discard,
     loadOlder,
     ensureLoaded,
+    trim,
     react,
     edit,
     removeForBoth,

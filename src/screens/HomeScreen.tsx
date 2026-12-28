@@ -1,14 +1,12 @@
-import { useNavigation } from '@react-navigation/native';
+import { useIsFocused, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
-import { Image, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import { Animated as Native, Image, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import Svg, { Circle, Defs, RadialGradient, Stop } from 'react-native-svg';
 import Animated, {
-  Easing,
   useAnimatedStyle,
   useSharedValue,
-  withRepeat,
   withSequence,
   withSpring,
   withDelay,
@@ -30,6 +28,7 @@ import { useCouple } from '../context/CoupleContext';
 import { useStatus } from '../context/StatusContext';
 import { useTheme } from '../context/ThemeContext';
 import { useChatUnread } from '../hooks/useChatUnread';
+import { useLoop, wave } from '../hooks/useLoop';
 import type { RootStackParamList } from '../navigation/types';
 import { sendPoke } from '../services/db';
 import { daysBetween, formatRelative, fromISODate, tsToDate } from '../utils/date';
@@ -163,12 +162,10 @@ export default function HomeScreen() {
   const partnerName = firstName(partner?.displayName);
 
   // Animaciones: respiración en reposo + rebote al tocar
-  const breathe = useSharedValue(1);
+  // Solo con Inicio a la vista: detrás del chat seguía gastando medio núcleo del teléfono
+  const breathe = useLoop(3600, wave, useIsFocused());
   const bounce = useSharedValue(1);
-  useEffect(() => {
-    breathe.value = withRepeat(withTiming(1.025, { duration: 1800, easing: Easing.inOut(Easing.sin) }), -1, true);
-  }, [breathe]);
-  const avatarStyle = useAnimatedStyle(() => ({ transform: [{ scale: breathe.value * bounce.value }] }));
+  const avatarStyle = useAnimatedStyle(() => ({ transform: [{ scale: bounce.value }] }));
 
   const removeHeart = useRef((id: number) => setHearts((h) => h.filter((x) => x !== id))).current;
   const [ripples, setRipples] = useState<number[]>([]);
@@ -262,22 +259,24 @@ export default function HomeScreen() {
             <FloatingHeart key={id} onDone={() => removeHeart(id)} />
           ))}
           <Pressable onPress={handleAvatarPress} accessibilityRole="button" accessibilityLabel={`Enviar un toque a ${partnerName}`}>
-            <Animated.View
-              style={[
-                {
-                  padding: 14,
-                  borderRadius: 999,
-                  borderWidth: 3,
-                  borderColor: colors.ring,
-                  backgroundColor: colors.ringInner,
-                },
-                avatarStyle,
-              ]}
-            >
-              <Animated.View key={`${partner?.avatarId}-${partnerMood}`} entering={popIn}>
-                <AvatarFace avatarId={partner?.avatarId} mood={partnerMood} size={AVATAR_SIZE} />
+            <Native.View style={{ transform: [{ scale: breathe.interpolate({ inputRange: [0, 1], outputRange: [1, 1.025] }) }] }}>
+              <Animated.View
+                style={[
+                  {
+                    padding: 14,
+                    borderRadius: 999,
+                    borderWidth: 3,
+                    borderColor: colors.ring,
+                    backgroundColor: colors.ringInner,
+                  },
+                  avatarStyle,
+                ]}
+              >
+                <Animated.View key={`${partner?.avatarId}-${partnerMood}`} entering={popIn}>
+                  <AvatarFace avatarId={partner?.avatarId} mood={partnerMood} size={AVATAR_SIZE} />
+                </Animated.View>
               </Animated.View>
-            </Animated.View>
+            </Native.View>
           </Pressable>
         </Animated.View>
         {/* El estado ocupa el sitio de la ayuda: la pantalla no se mueve */}

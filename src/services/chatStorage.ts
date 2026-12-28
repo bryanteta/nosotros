@@ -26,7 +26,11 @@ export function loadCachedMessages(uid: string, coupleId: string): Promise<ChatM
 
 export async function saveCachedMessages(uid: string, coupleId: string, messages: ChatMessage[]): Promise<void> {
   // Solo los confirmados: los pendientes viven en la cola de salida
-  const confirmed = messages.filter((m) => m.status === 'sent' && !m.expiresAt && !m.media?.once).slice(0, CACHE_LIMIT);
+  const confirmed: ChatMessage[] = [];
+  for (const m of messages) {
+    if (confirmed.length === CACHE_LIMIT) break;
+    if (m.status === 'sent' && !m.expiresAt && !m.media?.once) confirmed.push(m);
+  }
   await AsyncStorage.setItem(key('cache', uid, coupleId), JSON.stringify(confirmed)).catch(() => undefined);
 }
 

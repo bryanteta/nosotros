@@ -65,7 +65,8 @@ type Props = {
   onPanel:(open:boolean)=>void;
   uid: string;
   couple: string;
-  text: string;
+  /** Se lee al abrir el panel: así escribir no repinta estas hojas */
+  getText: () => string;
   wallpaper?: Wallpaper;
   aspect:number;
   /** Empieza una nota de voz bloqueada en la barra de escritura */
@@ -215,7 +216,7 @@ function Label({ children }: { children: string }) {
   );
 }
 
-export function ChatTools(props: Props) {
+export const ChatTools = React.memo(function ChatTools(props: Props) {
   const { colors } = useTheme();
   const { locked } = useAppLock();
   const [editing,setEditing]=useState<Wallpaper>();
@@ -235,6 +236,7 @@ export function ChatTools(props: Props) {
   const [plans, setPlans] = useState<Plan[]>([]);
   const [name, setName] = useState(props.name);
   const [working, setWorking] = useState(false);
+  const text = panel === 'schedule' ? props.getText().trim() : '';
   const field = {
     color: colors.ink,
     backgroundColor: colors.paper,
@@ -324,12 +326,12 @@ export function ChatTools(props: Props) {
     const due = new Date(date);
     due.setHours(h, m, 0, 0);
     if (due.getTime() <= Date.now() || due.getHours() !== h) return Alert.alert('Elige una hora futura válida.');
-    if (!props.text.trim() || props.text.length > 2000)
+    if (!text || text.length > 2000)
       return Alert.alert('Escribe primero un mensaje de hasta 2000 caracteres.');
     setWorking(true);
     const { error } = await supabase.from('chat_scheduled').insert({
       couple_id: props.couple,
-      body: props.text.trim(),
+      body: text,
       due_at: due.toISOString(),
     });
     setWorking(false);
@@ -685,8 +687,8 @@ export function ChatTools(props: Props) {
               <Txt variant="overline" tone="muted" className="mb-1">
                 Mensaje
               </Txt>
-              <Txt numberOfLines={4} tone={props.text.trim() ? 'default' : 'muted'}>
-                {props.text.trim() || 'Escribe el mensaje en el chat y vuelve aquí para programarlo.'}
+              <Txt numberOfLines={4} tone={text ? 'default' : 'muted'}>
+                {text || 'Escribe el mensaje en el chat y vuelve aquí para programarlo.'}
               </Txt>
             </View>
             <DatePickerField value={date} onChange={setDate} label="Fecha" />
@@ -715,7 +717,7 @@ export function ChatTools(props: Props) {
               title="Programar mensaje"
               icon="paper-plane"
               loading={working}
-              disabled={!props.text.trim()}
+              disabled={!text}
               onPress={schedule}
               className="mt-2"
             />
@@ -848,5 +850,4 @@ export function ChatTools(props: Props) {
       </BottomSheet>
     </>
   );
-}
-
+});

@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import React, { memo, useEffect, useState } from 'react';
-import { Pressable, Text, View, useWindowDimensions } from 'react-native';
+import { Animated as Native, Pressable, Text, View, useWindowDimensions } from 'react-native';
 import Animated, {
   cancelAnimation,
   Easing,
@@ -11,11 +11,10 @@ import Animated, {
   useAnimatedStyle,
   useSharedValue,
   withDelay,
-  withRepeat,
-  withSequence,
   withTiming,
 } from 'react-native-reanimated';
 import { useTheme } from '../../context/ThemeContext';
+import { pulse, useLoop, wave } from '../../hooks/useLoop';
 import { useMotion } from '../../hooks/useMotion';
 import type { Activity, HeaderState } from '../../services/chatPresence';
 import type { MoodKey } from '../../types';
@@ -88,31 +87,19 @@ export const StatusLine = memo(function StatusLine({ state }: { state: HeaderSta
 
 // ─── Escribiendo / grabando ──────────────────────────────────────────────────
 
+const DOTS_MS = 1200;
 function Dot({ index, motion }: { index: number; motion: boolean }) {
   const { colors } = useTheme();
-  const v = useSharedValue(0);
-  useEffect(() => {
-    if (!motion) {
-      v.value = 0;
-      return;
-    }
-    // Un turno por punto y una pausa común: suben uno detrás de otro
-    v.value = withDelay(
-      index * 150,
-      withRepeat(
-        withSequence(withTiming(1, { duration: 220 }), withTiming(0, { duration: 220 }), withDelay(460, withTiming(0))),
-        -1,
-      ),
-    );
-    return () => cancelAnimation(v);
-  }, [index, motion, v]);
-  const style = useAnimatedStyle(() => ({
-    opacity: 0.45 + v.value * 0.55,
-    transform: [{ translateY: -4 * v.value }],
-  }));
+  // Un turno por punto y una pausa común: suben uno detrás de otro
+  const from = (index * 150) / DOTS_MS;
+  const v = useLoop(DOTS_MS, (t) => pulse(t, from, from + 440 / DOTS_MS), motion);
   return (
-    <Animated.View
-      style={[{ width: 7, height: 7, borderRadius: 4, marginHorizontal: 2, backgroundColor: colors.muted }, style]}
+    <Native.View
+      style={{
+        width: 7, height: 7, borderRadius: 4, marginHorizontal: 2, backgroundColor: colors.muted,
+        opacity: v.interpolate({ inputRange: [0, 1], outputRange: [0.45, 1] }),
+        transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [0, -4] }) }],
+      }}
     />
   );
 }
@@ -128,20 +115,11 @@ const BARS = [
 ];
 function Bar({ low, high, ms, motion }: (typeof BARS)[number] & { motion: boolean }) {
   const { colors } = useTheme();
-  const v = useSharedValue(low);
-  useEffect(() => {
-    if (!motion) {
-      v.value = (low + high) / 2;
-      return;
-    }
-    v.value = low;
-    v.value = withRepeat(withTiming(high, { duration: ms, easing: Easing.inOut(Easing.quad) }), -1, true);
-    return () => cancelAnimation(v);
-  }, [low, high, ms, motion, v]);
-  const style = useAnimatedStyle(() => ({ transform: [{ scaleY: v.value }] }));
+  const v = useLoop(ms * 2, wave, motion);
+  const scaleY = motion ? v.interpolate({ inputRange: [0, 1], outputRange: [low, high] }) : (low + high) / 2;
   return (
-    <Animated.View
-      style={[{ width: 3, height: 18, borderRadius: 2, marginHorizontal: 1.5, backgroundColor: colors.teal }, style]}
+    <Native.View
+      style={{ width: 3, height: 18, borderRadius: 2, marginHorizontal: 1.5, backgroundColor: colors.teal, transform: [{ scaleY }] }}
     />
   );
 }
@@ -217,29 +195,15 @@ function Mic() {
 
 // ─── Corazón ─────────────────────────────────────────────────────────────────
 
+/** Dos latidos, el segundo más leve, y una pausa */
+const BEAT_MS = 1950;
+const beat = (t: number) => pulse(t, 0, 300 / BEAT_MS) + 0.64 * pulse(t, 300 / BEAT_MS, 650 / BEAT_MS);
+
 /** Corazón junto al nombre. `resting`: acaba de enviarse y hay que esperar */
 export function HeartButton({ name, resting, send }: { name: string; resting: boolean; send: () => void }) {
   const { colors } = useTheme();
   const motion = useMotion();
-  const v = useSharedValue(1);
-  useEffect(() => {
-    if (!motion || resting) {
-      v.value = motion ? withTiming(1, { duration: 150 }) : 1;
-      return;
-    }
-    v.value = withRepeat(
-      withSequence(
-        withTiming(1.14, { duration: 140 }),
-        withTiming(1, { duration: 160 }),
-        withTiming(1.09, { duration: 130 }),
-        withTiming(1, { duration: 220 }),
-        withDelay(1300, withTiming(1, { duration: 1 })),
-      ),
-      -1,
-    );
-    return () => cancelAnimation(v);
-  }, [motion, resting, v]);
-  const style = useAnimatedStyle(() => ({ transform: [{ scale: v.value }] }));
+  const v = useLoop(BEAT_MS, beat, motion && !resting);
   return (
     <Animated.View entering={motion ? FadeIn.duration(220) : undefined} exiting={motion ? FadeOut.duration(160) : undefined}>
       <Pressable
@@ -251,9 +215,9 @@ export function HeartButton({ name, resting, send }: { name: string; resting: bo
         className="h-6 w-7 items-center justify-center"
         onPress={send}
       >
-        <Animated.View style={style}>
+        <Native.View style={{ transform: [{ scale: v.interpolate({ inputRange: [0, 1], outputRange: [1, 1.14] }) }] }}>
           <Ionicons name="heart" size={17} color={colors.coral} style={{ opacity: resting ? 0.4 : 1 }} />
-        </Animated.View>
+        </Native.View>
       </Pressable>
     </Animated.View>
   );
