@@ -6,8 +6,8 @@ import { EMISORA } from '../config/emisora';
 import { supabase } from './supabase';
 
 export type CameraView =
-  /** ready: ya hay video. url lleva la llave: no se guarda ni se registra */
-  | { kind: 'on'; ready: boolean; dark: string; problem: string; url: string }
+  /** ready: ya hay video. live: seguido, casi sin retraso. chunks: en pedazos, por si lo seguido falla. Llevan la llave: no se guardan */
+  | { kind: 'on'; ready: boolean; dark: string; problem: string; live: string; chunks: string }
   | { kind: 'off' }
   /** down: la emisora no responde. denied: no reconoce a esta pareja */
   | { kind: 'down' | 'denied' };
@@ -60,9 +60,16 @@ export async function lookCamera(): Promise<CameraView> {
     if (!s || !k) return { kind: 'down' };
     if (s.on !== true) return { kind: 'off' };
     const words = (v: unknown) => (typeof v === 'string' ? v : '');
-    return { kind: 'on', ready: s.ready === true, dark: words(s.dark), problem: words(s.problem), url: `${EMISORA.url}/camara/vivo.m3u8?k=${k}` };
+    const link = (file: string) => `${EMISORA.url}/camara/${file}?k=${k}`;
+    return { kind: 'on', ready: s.ready === true, dark: words(s.dark), problem: words(s.problem), live: link('vivo.ts'), chunks: link('vivo.m3u8') };
   }
   return { kind: 'down' };
+}
+
+/** Qué hacer según los segundos recibidos que faltan por mostrar: un corte de red deja el video atrasado */
+export function catchUp(behind: number): number | 'restart' {
+  if (behind > 6) return 'restart';
+  return behind > 2 ? 1.25 : behind > 1 ? 1.1 : 1;
 }
 
 /** Al cerrar sesión */

@@ -344,10 +344,16 @@ async function serverTests() {
   // Cámara falsa: apunta qué le piden
   const looked = [];
   let filming = true;
+  let onAir = null;
   const webcam = http.createServer((q, r) => {
     looked.push(q.url);
     if (q.url === '/estado') return r.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ on: filming }));
     if (!filming) return r.writeHead(409).end();
+    if (q.url === '/vivo.ts') {
+      r.writeHead(200, { 'Content-Type': 'video/mp2t' }).write('uno');
+      onAir = r;
+      return r.on('close', () => (onAir = null));
+    }
     if (q.url === '/vivo.m3u8') return r.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' }).end('#EXTM3U\n#EXTINF:2.000,\n41.ts\n#EXTINF:2.000,\n42.ts\n');
     return q.url === '/42.ts' ? r.writeHead(200, { 'Content-Type': 'video/mp2t' }).end('tramo') : r.writeHead(404).end();
   });
@@ -416,7 +422,7 @@ async function serverTests() {
     assert.equal((await (await fetch(`${base}/copia?k=${pass}`)).json()).files, 1);
 
     // Cámara: sin una entrada válida no se le pregunta nada; con ella, solo mirar
-    for (const p of ['estado', 'vivo.m3u8', '42.ts']) for (const k of ['', '?k=x']) assert.equal((await fetch(`${base}/camara/${p}${k}`)).status, 401, p);
+    for (const p of ['estado', 'vivo.m3u8', 'vivo.ts', '42.ts']) for (const k of ['', '?k=x']) assert.equal((await fetch(`${base}/camara/${p}${k}`)).status, 401, p);
     assert.equal(looked.length, 0, 'nadie sin sesión llega a la cámara');
     const film = (p, o) => fetch(`${base}/camara/${p}?k=${pass}`, o);
     assert.deepEqual(await (await film('estado')).json(), { on: true });
@@ -424,15 +430,24 @@ async function serverTests() {
     assert.deepEqual(lines.filter((l) => l.includes('.ts')), [`41.ts?k=${pass}`, `42.ts?k=${pass}`]);
     assert.equal(await (await fetch(`${base}/camara/${lines[4]}`)).text(), 'tramo');
     assert.equal((await film('41.ts')).status, 404);
+    // Seguido: cada parte llega en cuanto sale, y al colgar la app se suelta la cámara
+    const stop = new AbortController();
+    const reader = (await film('vivo.ts', { signal: stop.signal })).body.getReader();
+    const next = async () => Buffer.from((await reader.read()).value).toString();
+    assert.equal(await next(), 'uno');
+    onAir.write('dos');
+    assert.equal(await next(), 'dos');
+    stop.abort();
+    await until(() => onAir === null, 'fin de la transmisión');
     looked.length = 0;
     for (const p of ['encender', 'apagar', 'v/x.mp4', 'ahora', '..%2Festado', '42.ts%3Fx', '']) assert.equal((await film(p)).status, 404, p);
     assert.equal((await film('apagar', { method: 'POST' })).status, 405);
     assert.equal(looked.length, 0, 'solo pasa lo permitido');
     filming = false;
-    assert.equal((await film('vivo.m3u8')).status, 409, 'apagada');
+    for (const p of ['vivo.m3u8', 'vivo.ts']) assert.equal((await film(p)).status, 409, 'apagada');
     webcam.closeAllConnections();
     webcam.close();
-    assert.equal((await film('estado')).status, 503, 'sin cámara');
+    for (const p of ['estado', 'vivo.ts']) assert.equal((await film(p)).status, 503, 'sin cámara');
 
     const ana = await connect({ t: 'hello', token: token(1), listening: true });
     const luis = await connect({ t: 'hello', token: token(2), listening: true });

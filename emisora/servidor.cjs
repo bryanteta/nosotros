@@ -188,6 +188,23 @@ async function camera(res, what, key) {
   return res.writeHead(200, { 'Content-Type': r.headers.get('content-type') ?? 'application/octet-stream', 'Content-Length': body.length }).end(body);
 }
 
+/** Video seguido: pasa tal cual va llegando, hasta que cuelgue cualquiera de los dos */
+function cameraStream(res) {
+  const ask = http.get(`${CAMERA}/vivo.ts`, { timeout: 10_000 }, (r) => {
+    if (r.statusCode !== 200) {
+      r.resume();
+      return res.writeHead(r.statusCode === 409 ? 409 : 404).end();
+    }
+    res.socket?.setNoDelay(true);
+    res.writeHead(200, { 'Content-Type': 'video/mp2t' });
+    r.on('error', () => res.destroy());
+    return r.pipe(res);
+  });
+  ask.on('timeout', () => ask.destroy());
+  ask.on('error', () => (res.headersSent ? res.destroy() : res.writeHead(503).end()));
+  res.on('close', () => ask.destroy());
+}
+
 const server = http.createServer({ headersTimeout: 10_000, requestTimeout: 30_000 }, async (req, res) => {
   res.setHeader('Cache-Control', 'private, no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -212,6 +229,7 @@ const server = http.createServer({ headersTimeout: 10_000, requestTimeout: 30_00
       const hit = copy?.find(url.pathname.slice('/copia/'.length));
       return hit ? sendFile(req, res, hit.file, hit.type) : deny(404);
     }
+    if (CAMERA && url.pathname === '/camara/vivo.ts') return req.method === 'GET' ? cameraStream(res) : deny(405);
     const view = CAMERA && /^\/camara\/(estado|vivo\.m3u8|\d{1,8}\.ts)$/.exec(url.pathname)?.[1];
     if (view) return await camera(res, view, url.searchParams.get('k'));
     const [, kind, id] = /^\/(audio|portada)\/([0-9a-f]{16})$/.exec(url.pathname) ?? [];
