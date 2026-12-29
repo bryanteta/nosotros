@@ -68,6 +68,8 @@ import type { RootStackParamList } from '../navigation/types';
 import { joinChatRoom, type ChatRoom } from '../services/chat';
 import { setChatOnScreen } from '../services/notifications';
 import { setNear } from '../services/mediaFiles';
+import { musicAvailable } from '../services/music';
+import { MiniPlayer } from '../components/music/MiniPlayer';
 import { clearTemp, openCache } from '../services/fileCache';
 import { buildRows, mediaNear, canEdit, displayStatus, firstUnread, unseenCount, growWindow, windowStart, type ChatRow } from '../services/chatLogic';
 import type { ChatMessage } from '../types/chat';
@@ -971,6 +973,7 @@ function ChatView({
             { label: 'Buscar en el chat', icon: 'search' as const, run: () => { setSearchFavorites(false); setSearchOpen(true); } },
             { label: 'Fotos, videos, audios y enlaces', icon: 'images-outline' as const, run: () => navigation.navigate('Gallery') },
             { label: 'Mensajes favoritos', icon: 'star-outline' as const, run: () => { setSearchFavorites(true); setSearchOpen(true); } },
+            ...(musicAvailable() ? [{ label: 'Nuestra música', icon: 'musical-notes-outline' as const, run: () => navigation.navigate('Music') }] : []),
             { label: 'Mi estado', icon: 'happy-outline' as const, run: () => setStatusOpen(true) },
             { label: 'Privacidad y avisos', icon: 'notifications-outline' as const, run: () => setSettingsOpen(true) },
           ].map((o) => (
@@ -1056,6 +1059,7 @@ function ChatView({
           <Ionicons name="ellipsis-vertical" size={20} color={colors.ink} />
         </Pressable>
       </View>
+      <MiniPlayer edge="top" />
 
       <KeyboardAvoidingView
         style={{ flex: 1, overflow: 'hidden' }}

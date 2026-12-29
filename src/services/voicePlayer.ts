@@ -8,6 +8,7 @@
 import { type AudioPlayer, type AudioStatus, createAudioPlayer } from 'expo-audio';
 import { useSyncExternalStore } from 'react';
 import type { ChatMessage } from '../types/chat';
+import { audioBusy } from './audioMode';
 import { markOpened } from './chat';
 import { original, peekOriginal, streamUrl } from './mediaFiles';
 import { changeVoice, markHeard, RATES, voiceSettings } from './voiceSettings';
@@ -44,6 +45,7 @@ let following: ((id: string) => VoiceTrack | null) | null = null;
 const listeners = new Set<() => void>();
 function set(next: VoiceState | null) {
   state = next;
+  audioBusy('voz', next?.status === 'playing' || next?.status === 'loading');
   listeners.forEach((l) => l());
 }
 /** Un solo temporizador para todo: comprobar una parada o liberar por inactividad */

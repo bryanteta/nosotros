@@ -3,7 +3,6 @@ import {
   getRecordingPermissionsAsync,
   RecordingPresets,
   requestRecordingPermissionsAsync,
-  setAudioModeAsync,
   useAudioRecorder,
 } from 'expo-audio';
 import { cacheDirectory, deleteAsync, readDirectoryAsync } from 'expo-file-system/legacy';
@@ -20,6 +19,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useTheme } from '../../context/ThemeContext';
 import { useMotion } from '../../hooks/useMotion';
+import { audioBusy, setRecordingMode } from '../../services/audioMode';
 import { type Media, upload } from '../../services/chatMedia';
 import type { Activity } from '../../services/chatPresence';
 import { clock } from '../../services/clock';
@@ -83,6 +83,7 @@ export function VoiceComposer({
   const phaseRef = useRef<Phase>('idle');
   const go = (p: Phase) => {
     phaseRef.current = p;
+    audioBusy('grabar', p === 'starting' || p === 'holding' || p === 'locked');
     if (alive.current) setPhase(p);
   };
   const [live, setLive] = useState<{ seconds: number; bars: number[] }>({ seconds: 0, bars: [] });
@@ -147,7 +148,7 @@ export function VoiceComposer({
     if (!prepared.current) return;
     prepared.current = false;
     await recorder.stop().catch(() => undefined);
-    await setAudioModeAsync({ allowsRecording: false }).catch(() => undefined);
+    await setRecordingMode(false).catch(() => undefined);
   };
   const drop = async () => {
     await close();
@@ -175,7 +176,7 @@ export function VoiceComposer({
           if (granted) tell('Listo. Mantén pulsado para grabar');
           return;
         }
-        await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true, interruptionMode: 'doNotMix' });
+        await setRecordingMode(true);
         await recorder.prepareToRecordAsync();
         prepared.current = true;
         file.current = recorder.uri ?? '';
@@ -324,7 +325,8 @@ export function VoiceComposer({
       clearTimeout(hintTimer.current);
       signal(null);
       stopVoice(DRAFT);
-      void setAudioModeAsync({ allowsRecording: false }).catch(() => undefined);
+      audioBusy('grabar', false);
+      void setRecordingMode(false).catch(() => undefined);
       if (file.current) void erase(file.current);
     };
   }, []);

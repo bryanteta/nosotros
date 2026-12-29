@@ -3,6 +3,7 @@ import * as FS from 'expo-file-system/legacy';
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 import { useSyncExternalStore } from 'react';
 import { bucket, miniPath, MINI_COMPRESS, MINI_WIDTH, type Media } from './chatMedia';
+import { copyUrl, pullCopy } from './mediaCopy';
 import { cachedFile, dropFiles, NotWanted, peek } from './fileCache';
 import { allowsAuto, mediaSettings } from './mediaSettings';
 import { networkKind } from './network';
@@ -18,8 +19,9 @@ export const links = createSigner(async (paths, ttl) => {
 
 export const autoDownload = () => allowsAuto(mediaSettings(), networkKind());
 
-/** Descarga con enlace firmado; si caducó, lo renueva una vez */
+/** Primero la copia de la emisora; si no está, la nube con enlace firmado (si caducó, lo renueva una vez) */
 export async function pull(path: string, target: string, temporary = false): Promise<void> {
+  if (!temporary && (await pullCopy(path, target))) return;
   for (let i = 0; i < 2; i += 1) {
     const res = await FS.downloadAsync(await links.get(path, temporary ? SHORT_TTL : LONG_TTL), target);
     if (res.status === 200) return;
@@ -30,7 +32,10 @@ export async function pull(path: string, target: string, temporary = false): Pro
 }
 
 /** Enlace para reproducir sin descargar antes (videos y audios temporales) */
-export const streamUrl = (path: string, temporary: boolean) => links.get(path, temporary ? SHORT_TTL : LONG_TTL);
+export async function streamUrl(path: string, temporary: boolean): Promise<string> {
+  const copy = temporary ? null : await copyUrl(path);
+  return copy ?? links.get(path, temporary ? SHORT_TTL : LONG_TTL);
+}
 
 export const peekOriginal = (path: string, temporary = false) => peek(path, temporary);
 export function original(path: string, temporary = false, wanted?: () => boolean): Promise<string> {

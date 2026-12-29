@@ -31,6 +31,7 @@ import { useChatUnread } from '../hooks/useChatUnread';
 import { useLoop, wave } from '../hooks/useLoop';
 import type { RootStackParamList } from '../navigation/types';
 import { sendPoke } from '../services/db';
+import { musicAvailable } from '../services/music';
 import { daysBetween, formatRelative, fromISODate, tsToDate } from '../utils/date';
 import { firstName } from '../utils/format';
 import { tapMedium } from '../utils/haptics';
@@ -209,6 +210,17 @@ export default function HomeScreen() {
           </Txt>
         </Pressable>
         <View className="flex-row items-center">
+          {musicAvailable() ? (
+            <Pressable
+              onPress={() => navigation.navigate('Music')}
+              hitSlop={4}
+              accessibilityRole="button"
+              accessibilityLabel="Nuestra música"
+              className="mr-2 h-10 w-10 items-center justify-center rounded-full border border-line bg-card active:opacity-70 dark:border-line-dark dark:bg-card-dark"
+            >
+              <Ionicons name="musical-notes-outline" size={20} color={colors.ink} />
+            </Pressable>
+          ) : null}
           <Pressable
             onPress={() => navigation.navigate('Chat')}
             hitSlop={6}

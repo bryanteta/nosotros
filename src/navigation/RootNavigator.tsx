@@ -17,6 +17,7 @@ import LinkPartnerScreen from '../screens/LinkPartnerScreen';
 import LoginScreen from '../screens/LoginScreen';
 import ChatScreen from '../screens/ChatScreen';
 import GalleryScreen from '../screens/GalleryScreen';
+import MusicScreen from '../screens/MusicScreen';
 import { ScreenBoundary } from '../components/ScreenBoundary';
 import SettingsScreen from '../screens/SettingsScreen';
 import SetupScreen from '../screens/SetupScreen';
@@ -125,6 +126,7 @@ export default function RootNavigator() {
             <Stack.Screen name="Settings" component={SettingsScreen} options={{ animation: 'slide_from_right' }} />
             <Stack.Screen name="Chat" component={ChatScreen} options={{ animation: 'slide_from_right' }} />
             <Stack.Screen name="Gallery" component={GalleryScreen} options={{ animation: 'slide_from_right' }} />
+            <Stack.Screen name="Music" component={MusicScreen} options={{ animation: 'slide_from_right' }} />
           </>
         )}
       </Stack.Navigator>

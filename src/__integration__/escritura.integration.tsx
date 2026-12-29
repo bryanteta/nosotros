@@ -50,6 +50,8 @@ jest.mock('../services/network', () => ({ onBackOnline: () => () => undefined, n
 jest.mock('../services/mediaFiles', () => ({ forgetMedia: () => undefined, setNear: () => undefined }));
 jest.mock('../services/fileCache', () => ({ clearTemp: async () => undefined, openCache: async () => undefined }));
 jest.mock('../services/uploads', () => ({ sweepUploads: async () => undefined, uploads: { state: () => undefined, setOwner: () => undefined, subscribe: () => () => undefined, wake: () => undefined, start: () => undefined, drop: () => undefined } }));
+jest.mock('../services/music', () => ({ musicAvailable: () => false }));
+jest.mock('../components/music/MiniPlayer', () => ({ MiniPlayer: () => null }));
 jest.mock('../services/voicePlayer', () => ({ VOICE_BODY: 'v', currentVoice: () => null, followingVoice: () => null, setFollowing: () => undefined, stopVoice: () => undefined, suspendVoice: () => undefined }));
 jest.mock('../services/roomLifetime', () => ({ openRoom: (_: string, run: () => () => void) => run() }));
 jest.mock('../utils/haptics', () => ({ softNotice: async () => undefined, success: () => undefined, tapLight: async () => undefined, tapMedium: async () => undefined }));

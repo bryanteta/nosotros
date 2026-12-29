@@ -1,0 +1,33 @@
+[Unit]
+Description=Nuestra música (Nosotros)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+EnvironmentFile=/etc/nosotros-musica.env
+ExecStart=/usr/bin/node --max-old-space-size=256 /opt/nosotros-musica/servidor.cjs
+Restart=always
+RestartSec=5
+Nice=5
+
+# Usuario propio sin permisos: solo lee la música y escribe en su carpeta
+DynamicUser=yes
+SupplementaryGroups=navidrome
+StateDirectory=nosotros-musica
+ReadOnlyPaths=/srv/musica
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+MemoryMax=900M
+
+[Install]
+WantedBy=multi-user.target

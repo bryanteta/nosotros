@@ -1,5 +1,22 @@
 # Changelog
 
+## Copia de fotos y videos en casa
+
+- La emisora guarda una copia de las fotos, videos, audios y stickers del chat y de las fotos instantáneas. En la nube no se borra ni cambia nada.
+- El chat pide primero esa copia; si la emisora está apagada, va lenta o no tiene el archivo, usa la nube como siempre.
+- Los mensajes temporales y de una sola vez no se copian. Lo que se borra en la app se borra también de la copia.
+- Usa la sesión de la pareja: sin claves de administrador, migraciones ni módulos nativos nuevos. Inactiva mientras `src/config/emisora.ts` esté vacío.
+
+## Nuestra música
+
+- Los dos escuchan la misma canción a la vez, también con la pantalla apagada. La música es de ustedes: vive en su propia computadora (la emisora, carpeta [emisora/](emisora/README.md)).
+- Lista con buscador, cola compartida (quién puso cada una, pasar a otra, subir, quitar, mezclar), invitar y un reproductor pequeño en las pestañas y el chat.
+- Pausar, adelantar o cambiar de canción vale para los dos, también desde la notificación o los audífonos. "Dejar de escuchar" solo saca a quien lo toca.
+- Una nota de voz o una grabación detiene la música solo en ese teléfono y después se reincorpora donde va el otro.
+- Ajuste manual para audífonos Bluetooth, que suenan un poco tarde.
+- La emisora reconoce a la pareja por su sesión de Nosotros. Sin tablas nuevas en Supabase, sin otra contraseña y sin módulos nativos nuevos.
+- Mientras `src/config/emisora.ts` esté vacío, la función no aparece en la app.
+
 ## El teclado ya no tapa lo que se escribe
 
 - Al enviar fotos o videos, la descripción y el botón Enviar quedan a la vista sobre el teclado. La descripción crece con el texto en vez de quedarse en una línea.
