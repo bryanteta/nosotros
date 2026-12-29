@@ -1,6 +1,7 @@
 import { clearChatStorage } from './chatStorage';
 import { closeCache } from './fileCache';
 import { forgetPlace } from './chatPosition';
+import { clearCamera } from './camera';
 import { clearCopy } from './mediaCopy';
 import { links } from './mediaFiles';
 import { clearMusic } from './music';
@@ -11,6 +12,7 @@ import { clearUploads } from './uploads';
 export async function clearLocalChat(): Promise<void> {
   links.clear();
   clearCopy();
+  clearCamera();
   forgetPlace();
   await clearUploads().catch(() => undefined);
   await Promise.all([clearChatStorage(), clearProfiles(), closeCache().catch(() => undefined), clearMusic().catch(() => undefined)]);

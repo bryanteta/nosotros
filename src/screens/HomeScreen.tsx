@@ -27,6 +27,7 @@ import { useAuth } from '../context/AuthContext';
 import { useCouple } from '../context/CoupleContext';
 import { useStatus } from '../context/StatusContext';
 import { useTheme } from '../context/ThemeContext';
+import { useCamera } from '../hooks/useCamera';
 import { useChatUnread } from '../hooks/useChatUnread';
 import { useLoop, wave } from '../hooks/useLoop';
 import type { RootStackParamList } from '../navigation/types';
@@ -138,6 +139,25 @@ function Hero({ children }: { children: React.ReactNode }) {
   );
 }
 
+/** Aparece solo mientras la cámara de casa está encendida */
+function CameraButton() {
+  const { colors } = useTheme();
+  const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const { view } = useCamera(60_000);
+  if (view?.kind !== 'on') return null;
+  return (
+    <Pressable
+      onPress={() => navigation.navigate('Camera')}
+      hitSlop={4}
+      accessibilityRole="button"
+      accessibilityLabel="Ver la cámara en vivo"
+      className="mr-2 h-10 w-10 items-center justify-center rounded-full border border-line bg-card active:opacity-70 dark:border-line-dark dark:bg-card-dark"
+    >
+      <Ionicons name="videocam-outline" size={21} color={colors.coral} />
+    </Pressable>
+  );
+}
+
 export default function HomeScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const { userDoc } = useAuth();
@@ -210,6 +230,7 @@ export default function HomeScreen() {
           </Txt>
         </Pressable>
         <View className="flex-row items-center">
+          <CameraButton />
           {musicAvailable() ? (
             <Pressable
               onPress={() => navigation.navigate('Music')}

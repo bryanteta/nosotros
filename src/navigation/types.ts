@@ -11,6 +11,7 @@ export type RootStackParamList = {
   Chat: { chispa?: boolean; find?: string } | undefined;
   Gallery: undefined;
   Music: undefined;
+  Camera: undefined;
 };
 
 export type MainTabParamList = {

@@ -15,6 +15,7 @@ import { useTheme } from '../context/ThemeContext';
 import { isAppLocked, onAppUnlocked } from '../services/appLock';
 import LinkPartnerScreen from '../screens/LinkPartnerScreen';
 import LoginScreen from '../screens/LoginScreen';
+import CameraScreen from '../screens/CameraScreen';
 import ChatScreen from '../screens/ChatScreen';
 import GalleryScreen from '../screens/GalleryScreen';
 import MusicScreen from '../screens/MusicScreen';
@@ -127,6 +128,7 @@ export default function RootNavigator() {
             <Stack.Screen name="Chat" component={ChatScreen} options={{ animation: 'slide_from_right' }} />
             <Stack.Screen name="Gallery" component={GalleryScreen} options={{ animation: 'slide_from_right' }} />
             <Stack.Screen name="Music" component={MusicScreen} options={{ animation: 'slide_from_right' }} />
+            <Stack.Screen name="Camera" component={CameraScreen} options={{ animation: 'slide_from_right' }} />
           </>
         )}
       </Stack.Navigator>

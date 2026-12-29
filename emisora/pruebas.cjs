@@ -341,9 +341,20 @@ async function serverTests() {
     return r.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(n === 'user-3' ? 'otra' : COUPLE));
   });
   await new Promise((ok) => fake.listen(0, '127.0.0.1', ok));
+  // Cámara falsa: apunta qué le piden
+  const looked = [];
+  let filming = true;
+  const webcam = http.createServer((q, r) => {
+    looked.push(q.url);
+    if (q.url === '/estado') return r.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ on: filming }));
+    if (!filming) return r.writeHead(409).end();
+    if (q.url === '/vivo.m3u8') return r.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' }).end('#EXTM3U\n#EXTINF:2.000,\n41.ts\n#EXTINF:2.000,\n42.ts\n');
+    return q.url === '/42.ts' ? r.writeHead(200, { 'Content-Type': 'video/mp2t' }).end('tramo') : r.writeHead(404).end();
+  });
+  await new Promise((ok) => webcam.listen(0, '127.0.0.1', ok));
   const port = 20_000 + Math.floor(Math.random() * 20_000);
   const child = spawn(process.execPath, [path.join(__dirname, 'servidor.cjs')], {
-    env: { ...process.env, PUERTO: String(port), MUSICA: music, ESTADO: path.join(dir, 'estado'), PAREJA: COUPLE, SUPABASE_KEY: 'x', SUPABASE_URL: `http://127.0.0.1:${fake.address().port}` },
+    env: { ...process.env, PUERTO: String(port), MUSICA: music, ESTADO: path.join(dir, 'estado'), PAREJA: COUPLE, CAMARA: `http://127.0.0.1:${webcam.address().port}`, SUPABASE_KEY: 'x', SUPABASE_URL: `http://127.0.0.1:${fake.address().port}` },
     stdio: ['ignore', 'pipe', 'inherit'],
   });
   let output = '';
@@ -403,6 +414,25 @@ async function serverTests() {
     for (const p of [`/copia/${picture}`, `/copia/${picture}?k=x`, '/copia']) assert.equal((await fetch(base + p)).status, 401, p);
     for (const p of ['..%2Fcopia.json', 'copia.json', picture.replace('.jpg', '.mp4')]) assert.equal((await fetch(`${base}/copia/${p}?k=${pass}`)).status, 404, p);
     assert.equal((await (await fetch(`${base}/copia?k=${pass}`)).json()).files, 1);
+
+    // Cámara: sin una entrada válida no se le pregunta nada; con ella, solo mirar
+    for (const p of ['estado', 'vivo.m3u8', '42.ts']) for (const k of ['', '?k=x']) assert.equal((await fetch(`${base}/camara/${p}${k}`)).status, 401, p);
+    assert.equal(looked.length, 0, 'nadie sin sesión llega a la cámara');
+    const film = (p, o) => fetch(`${base}/camara/${p}?k=${pass}`, o);
+    assert.deepEqual(await (await film('estado')).json(), { on: true });
+    const lines = (await (await film('vivo.m3u8')).text()).split('\n');
+    assert.deepEqual(lines.filter((l) => l.includes('.ts')), [`41.ts?k=${pass}`, `42.ts?k=${pass}`]);
+    assert.equal(await (await fetch(`${base}/camara/${lines[4]}`)).text(), 'tramo');
+    assert.equal((await film('41.ts')).status, 404);
+    looked.length = 0;
+    for (const p of ['encender', 'apagar', 'v/x.mp4', 'ahora', '..%2Festado', '42.ts%3Fx', '']) assert.equal((await film(p)).status, 404, p);
+    assert.equal((await film('apagar', { method: 'POST' })).status, 405);
+    assert.equal(looked.length, 0, 'solo pasa lo permitido');
+    filming = false;
+    assert.equal((await film('vivo.m3u8')).status, 409, 'apagada');
+    webcam.closeAllConnections();
+    webcam.close();
+    assert.equal((await film('estado')).status, 503, 'sin cámara');
 
     const ana = await connect({ t: 'hello', token: token(1), listening: true });
     const luis = await connect({ t: 'hello', token: token(2), listening: true });
@@ -493,6 +523,8 @@ async function serverTests() {
     const over = new Promise((ok) => child.on('exit', ok));
     child.kill();
     await over;
+    webcam.closeAllConnections();
+    webcam.close();
     fake.closeAllConnections();
     fake.close();
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });

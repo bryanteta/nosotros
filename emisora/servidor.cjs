@@ -26,6 +26,8 @@ const SUPABASE_KEY = env('SUPABASE_KEY');
 const COUPLE = env('PAREJA', '');
 /** Copia de fotos y videos en este disco: si | no */
 const COPY = env('COPIAR', 'si') === 'si';
+/** Cámara de esta computadora (camara/camara.cjs), por su puerta de solo mirar. Vacío: no hay */
+const CAMERA = env('CAMARA', 'http://127.0.0.1:4800');
 
 const KEY_MS = 24 * 3_600_000;
 const HELLO_MS = 8_000;
@@ -175,6 +177,17 @@ function sendFile(req, res, file, type) {
   return stream.pipe(res);
 }
 
+// ─── Cámara ──────────────────────────────────────────────────────────────────
+/** Pasa el estado, la lista o un tramo de video. La lista lleva la llave de quien pregunta en cada enlace */
+async function camera(res, what, key) {
+  const r = await fetch(`${CAMERA}/${what}`, { signal: AbortSignal.timeout(5_000) }).catch(() => null);
+  if (!r) return res.writeHead(503).end();
+  if (!r.ok) return res.writeHead(r.status === 409 ? 409 : 404).end();
+  let body = Buffer.from(await r.arrayBuffer());
+  if (what === 'vivo.m3u8') body = Buffer.from(body.toString().replace(/^\d+\.ts$/gm, `$&?k=${encodeURIComponent(key)}`));
+  return res.writeHead(200, { 'Content-Type': r.headers.get('content-type') ?? 'application/octet-stream', 'Content-Length': body.length }).end(body);
+}
+
 const server = http.createServer({ headersTimeout: 10_000, requestTimeout: 30_000 }, async (req, res) => {
   res.setHeader('Cache-Control', 'private, no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -199,6 +212,8 @@ const server = http.createServer({ headersTimeout: 10_000, requestTimeout: 30_00
       const hit = copy?.find(url.pathname.slice('/copia/'.length));
       return hit ? sendFile(req, res, hit.file, hit.type) : deny(404);
     }
+    const view = CAMERA && /^\/camara\/(estado|vivo\.m3u8|\d{1,8}\.ts)$/.exec(url.pathname)?.[1];
+    if (view) return await camera(res, view, url.searchParams.get('k'));
     const [, kind, id] = /^\/(audio|portada)\/([0-9a-f]{16})$/.exec(url.pathname) ?? [];
     if (kind === 'audio') {
       const made = await library.prepare(id);
